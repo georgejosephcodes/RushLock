@@ -1,6 +1,7 @@
 const fs                = require('fs');
 const path              = require('path');
 const { getRedisClient } = require('../config/redis');
+const env                = require('../config/env');
 
 const STREAM_KEY = 'orders:stream';
 const _shas      = {};  // cached EVALSHA handles by script filename
@@ -63,27 +64,30 @@ async function reserveStock({
   idempotencyKey,
   reservationKey,
   mappingTtlSeconds = 86400,
+  holdTtlSeconds = env.HOLD_TTL_SECONDS,
 }) {
   const res = await evalScript(
     'reserve_stock.lua',
-    3,
+    5,
     `item:${itemId}:stock`,
     STREAM_KEY,
     reservationKey,
+    `hold:${orderId}`,
+    'holds:expiry',
     orderId,
     userId,
     itemId,
     String(amountCents),
     idempotencyKey,
-    String(Date.now()),
-    String(mappingTtlSeconds)
+    String(mappingTtlSeconds),
+    String(holdTtlSeconds)
   );
 
   if (res[0] === 2) {
     return { status: 'EXISTING', orderId: res[1] };
   }
   if (res[0] === 1) {
-    return { status: 'SUCCESS', streamId: res[1], orderId: res[2] };
+    return { status: 'SUCCESS', streamId: res[1], orderId: res[2], expireAt: Number(res[3]) };
   }
   return { status: 'SOLD_OUT' };
 }
@@ -100,7 +104,6 @@ async function claimHold(orderId, callerUserId) {
     'holds:expiry',
     STREAM_KEY,
     callerUserId,
-    String(Date.now()),
     orderId
   );
   return { status, userId, itemId, streamId };
@@ -117,8 +120,7 @@ async function reclaimHold(orderId) {
     `hold:${orderId}`,
     'holds:expiry',
     STREAM_KEY,
-    orderId,
-    String(Date.now())
+    orderId
   );
   return { status, userId, itemId, streamId };
 }

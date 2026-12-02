@@ -65,7 +65,6 @@ const workers = [];
 
 function startEmbeddedWorkers() {
   const workerFiles = [
-    'workers/orderProcessorWorker.js',
     'workers/dbSyncWorker.js',
     'workers/autoReclaimWorker.js',
   ];

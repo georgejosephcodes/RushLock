@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "worker": "node src/workers/orderProcessorWorker.js",
+    "worker:dbsync": "node src/workers/dbSyncWorker.js",
+    "worker:reclaim": "node src/workers/autoReclaimWorker.js",
     "test": "jest --runInBand",
     "benchmark": "node benchmark/load-test.js",
     "verify": "node benchmark/verify-integrity.js",

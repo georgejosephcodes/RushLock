@@ -5,8 +5,7 @@
 -- KEYS[2] = holds:expiry
 -- KEYS[3] = orders:stream
 -- ARGV[1] = callerUserId
--- ARGV[2] = nowMs (epoch ms)
--- ARGV[3] = orderId
+-- ARGV[2] = orderId
 -- Returns: { status, userId?, itemId?, streamId? }
 
 local val = redis.call('GET', KEYS[1])
@@ -23,22 +22,23 @@ if userId ~= ARGV[1] then
   return { 'FORBIDDEN' }
 end
 
-local now = tonumber(ARGV[2])
+local t        = redis.call('TIME')
+local now      = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local expireAt = expireAtStr and tonumber(expireAtStr) or nil
 if expireAt and now > expireAt then
   return { 'EXPIRED' }
 end
 
 redis.call('DEL', KEYS[1])
-redis.call('ZREM', KEYS[2], ARGV[3])
+redis.call('ZREM', KEYS[2], ARGV[2])
 
 local streamId = redis.call(
   'XADD', KEYS[3], '*',
   'event',     'OrderConfirmed',
-  'orderId',   ARGV[3],
+  'orderId',   ARGV[2],
   'userId',    userId,
   'itemId',    itemId,
-  'timestamp', ARGV[2]
+  'timestamp', string.format('%.0f', now)
 )
 
 return { 'OK', userId, itemId, streamId }

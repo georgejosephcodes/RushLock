@@ -5,7 +5,6 @@
 -- KEYS[2] = holds:expiry
 -- KEYS[3] = orders:stream
 -- ARGV[1] = orderId
--- ARGV[2] = nowMs (epoch ms)
 -- Returns: { status, userId?, itemId?, streamId? }
 
 local val = redis.call('GET', KEYS[1])
@@ -19,7 +18,8 @@ if not userId then
   userId, itemId = string.match(val, '^(.+):([^:]+)$')
 end
 
-local now = tonumber(ARGV[2])
+local t        = redis.call('TIME')
+local now      = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local expireAt = expireAtStr and tonumber(expireAtStr) or nil
 if expireAt and now < expireAt then
   return { 'NOT_EXPIRED' }
@@ -36,7 +36,7 @@ if deleted == 1 and itemId then
     'orderId',   ARGV[1],
     'userId',    userId,
     'itemId',    itemId,
-    'timestamp', ARGV[2]
+    'timestamp', string.format('%.0f', now)
   )
   return { 'RECLAIMED', userId, itemId, streamId }
 end

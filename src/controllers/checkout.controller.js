@@ -2,6 +2,7 @@ const crypto        = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { z }          = require('zod');
 const { query }                 = require('../config/db');
+const { getRedisClient }        = require('../config/redis');
 const { getUserId }           = require('../middleware/auth');
 const { COMPLETED_TTL_SEC }   = require('../middleware/idempotency');
 const {
@@ -82,7 +83,21 @@ async function checkout(req, res) {
     }
 
     const finalOrderId  = result.orderId || orderId;
-    const holdExpiresAt = new Date(Date.now() + env.HOLD_TTL_SECONDS * 1000);
+    const holdExpiresAt = result.expireAt
+      ? new Date(result.expireAt)
+      : new Date(Date.now() + env.HOLD_TTL_SECONDS * 1000);
+
+    if (result.status === 'SUCCESS') {
+      getRedisClient().publish('order:events', JSON.stringify({
+        type:      'order:reserved',
+        orderId:   finalOrderId,
+        userId,
+        itemId,
+        expiresAt: holdExpiresAt.toISOString(),
+      })).catch((err) => {
+        console.error('[Checkout] Pub/Sub notify failed:', err.message);
+      });
+    }
 
     return res.status(202).json({
       status:       'RESERVED',

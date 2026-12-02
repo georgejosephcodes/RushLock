@@ -1,20 +1,22 @@
 -- reserve_stock.lua
--- Atomic idempotency reservation lookup, stock check/decrement, OrderReserved
--- stream publish, and durable user-scoped reservation mapping in one transaction.
+-- Atomic idempotency reservation lookup, stock check/decrement, synchronous hold
+-- creation, OrderReserved stream publish, and durable reservation mapping.
 -- KEYS[1] = item:{itemId}:stock
 -- KEYS[2] = orders:stream
 -- KEYS[3] = reservation:idempotency:{userId}:{rawKey}
+-- KEYS[4] = hold:{orderId}
+-- KEYS[5] = holds:expiry
 -- ARGV[1] = orderId
 -- ARGV[2] = userId
 -- ARGV[3] = itemId
 -- ARGV[4] = amountCents
 -- ARGV[5] = idempotencyKey
--- ARGV[6] = timestamp (epoch ms)
--- ARGV[7] = mappingTtlSeconds (matches completed idempotency retention)
+-- ARGV[6] = mappingTtlSeconds (matches completed idempotency retention)
+-- ARGV[7] = holdTtlSeconds
 -- Returns:
---   { 2, existingOrderId }      = EXISTING (idempotent replay from durable mapping)
---   { 0 }                       = SOLD_OUT
---   { 1, streamId, orderId }    = SUCCESS
+--   { 2, existingOrderId }                 = EXISTING (idempotent replay)
+--   { 0 }                                  = SOLD_OUT
+--   { 1, streamId, orderId, expireAtMs }   = SUCCESS
 
 local existingOrderId = redis.call('GET', KEYS[3])
 if existingOrderId then
@@ -29,6 +31,18 @@ end
 
 redis.call('DECR', KEYS[1])
 
+local t         = redis.call('TIME')
+local nowMs     = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local nowMsStr  = string.format('%.0f', nowMs)
+local holdTtl   = tonumber(ARGV[7])
+local expireAt  = nowMs + holdTtl * 1000
+local expireStr = string.format('%.0f', expireAt)
+
+-- Failsafe Redis TTL exceeds hold deadline by 1h so autoReclaimWorker always
+-- finds userId/itemId to restore stock even if it polls late.
+redis.call('SET', KEYS[4], ARGV[2] .. ':' .. ARGV[3] .. ':' .. expireStr, 'EX', holdTtl + 3600)
+redis.call('ZADD', KEYS[5], expireAt, ARGV[1])
+
 local streamId = redis.call(
   'XADD', KEYS[2], '*',
   'event',          'OrderReserved',
@@ -37,9 +51,9 @@ local streamId = redis.call(
   'itemId',         ARGV[3],
   'amountCents',    ARGV[4],
   'idempotencyKey', ARGV[5],
-  'timestamp',      ARGV[6]
+  'timestamp',      nowMsStr
 )
 
-redis.call('SET', KEYS[3], ARGV[1], 'EX', tonumber(ARGV[7]))
+redis.call('SET', KEYS[3], ARGV[1], 'EX', tonumber(ARGV[6]))
 
-return { 1, streamId, ARGV[1] }
+return { 1, streamId, ARGV[1], expireStr }

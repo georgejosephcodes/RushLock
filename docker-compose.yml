@@ -50,18 +50,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  worker:
-    build: .
-    container_name: rushlock-worker
-    command: node src/workers/orderProcessorWorker.js
-    env_file: .env
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
   db-sync-worker:
     build: .
     container_name: rushlock-db-sync-worker

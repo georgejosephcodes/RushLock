@@ -161,7 +161,8 @@ describe('RushLock Integration Tests', () => {
     expect(res.status).toBe(202);
     const { orderId } = res.body;
 
-    await waitForCondition(() => redis.get(`hold:${orderId}`));
+    // Hold is created synchronously inside reserve_stock.lua (no async worker race)
+    expect(await redis.get(`hold:${orderId}`)).not.toBeNull();
 
     // Another user tries to pay -> 403 Forbidden, hold preserved
     const stealAttempt = await payRequest({ orderId, userId: 'attacker_user' });
@@ -208,7 +209,8 @@ describe('RushLock Integration Tests', () => {
     expect(res.status).toBe(202);
     const { orderId } = res.body;
 
-    await waitForCondition(() => redis.get(`hold:${orderId}`));
+    // Hold is created synchronously inside reserve_stock.lua (no async worker race)
+    expect(await redis.get(`hold:${orderId}`)).not.toBeNull();
     expect(await redis.get(`item:${item.id}:stock`)).toBe('0');
 
     // Backdate hold expiry to simulate timeout elapsed before reclaim worker polls
