@@ -9,13 +9,11 @@ const { Server }         = require('socket.io');
 const { createAdapter }  = require('@socket.io/redis-adapter');
 const { getRedisClient } = require('../config/redis');
 
-let io = null;
-
 function initSocket(httpServer) {
   const pubClient = getRedisClient();
   const subClient = pubClient.duplicate();
 
-  io = new Server(httpServer, {
+  const io = new Server(httpServer, {
     cors:       { origin: '*' },
     transports: ['websocket', 'polling'],
   });
@@ -75,12 +73,4 @@ function initSocket(httpServer) {
   return io;
 }
 
-function emitToUser(userId, event, data) {
-  if (!io) {
-    console.warn('[Socket] emitToUser called before initSocket()');
-    return;
-  }
-  io.to(`room:user_${userId}`).emit(event, data);
-}
-
-module.exports = { initSocket, emitToUser };
+module.exports = { initSocket };

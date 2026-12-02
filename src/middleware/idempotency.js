@@ -25,7 +25,7 @@ async function idempotency(req, res, next) {
 
   try {
     const redis      = getRedisClient();
-    const userId     = getUserId(req) || 'anonymous';
+    const userId     = getUserId(req);
     const redisKey   = `idempotency:${userId}:${key}`;
     const pendingVal = `pending:${uuidv4()}`;
 

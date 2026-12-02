@@ -144,23 +144,6 @@ async function getItemMeta(itemId) {
   return raw ? JSON.parse(raw) : null;
 }
 
-/**
- * Get current live stock for an item from Redis.
- */
-async function getLiveStock(itemId) {
-  const redis = getRedisClient();
-  const val   = await redis.get(`item:${itemId}:stock`);
-  return val === null ? null : parseInt(val, 10);
-}
-
-/**
- * Restore stock by 1.
- */
-async function restoreStock(itemId) {
-  const redis = getRedisClient();
-  return redis.incr(`item:${itemId}:stock`);
-}
-
 module.exports = {
   loadLuaScript,
   reserveStock,
@@ -168,6 +151,4 @@ module.exports = {
   reclaimHold,
   seedItemStock,
   getItemMeta,
-  getLiveStock,
-  restoreStock,
 };

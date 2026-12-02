@@ -4,7 +4,7 @@
  * Simulated payment endpoint — no real payment gateway needed for demo.
  *
  * Flow:
- *  1. Validate :id is a UUID and identify authenticated user via getUserId(req)
+ *  1. Validate :id is a UUID and read caller userId via getUserId(req)
  *  2. Run claim_hold.lua atomically (verifies ownership, checks deadline,
  *     DEL hold + ZREM expiry + XADD OrderConfirmed in one Redis transaction)
  *  3. Return 403 if non-owner, 410 if missing/expired
@@ -27,9 +27,6 @@ async function pay(req, res) {
     }
 
     const callerUserId = getUserId(req);
-    if (!callerUserId) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
 
     // Atomically verify ownership, deadline, consume hold, and append OrderConfirmed
     const result = await claimHold(orderId, callerUserId);

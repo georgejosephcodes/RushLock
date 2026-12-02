@@ -233,7 +233,7 @@ src/
 ├── services/                    ← redisService, streamService, syncService, socketService
 ├── workers/                     ← orderProcessor, autoReclaim, dbSync
 ├── scripts/reserve_stock.lua    ← Atomic stock decrement
-└── docs/                        ← openapi.json, scalar.js
+└── docs/                        ← openapi.json
 benchmark/
 ├── load-test.js                 ← Autocannon 10k requests
 └── verify-integrity.js          ← Zero-oversell assertion

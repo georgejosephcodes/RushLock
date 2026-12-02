@@ -18,7 +18,7 @@ const checkoutSchema = z.object({
  * POST /api/orders/checkout
  *
  * Flow:
- *  1. Validate body (Zod) & verify authenticated userId
+ *  1. Validate body (Zod) & read caller userId
  *  2. Check cached item metadata (saleStartAt, authoritative priceCents)
  *  3. Run reserve_stock.lua (atomic DECR + XADD OrderReserved in one Redis call)
  *  4. SOLD_OUT → 409 | SUCCESS → 202
@@ -32,9 +32,6 @@ async function checkout(req, res) {
 
     const itemId = parsed.data.itemId;
     const userId = getUserId(req);
-    if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
 
     const rawIdempotencyKey = req.headers['x-idempotency-key'];
     const scopedKey         = `${userId}:${rawIdempotencyKey}`;

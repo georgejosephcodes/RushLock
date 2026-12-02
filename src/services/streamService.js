@@ -21,56 +21,5 @@ async function initStream() {
   }
 }
 
-/**
- * Publish an OrderReserved event to the Redis Stream.
- * @param {{ orderId, userId, itemId, amountCents, idempotencyKey }} payload
- * @returns {Promise<string>} stream entry ID
- */
-async function publishOrderReserved({ orderId, userId, itemId, amountCents, idempotencyKey }) {
-  const redis = getRedisClient();
-  const id    = await redis.xadd(
-    STREAM_KEY, '*',
-    'event',          'OrderReserved',
-    'orderId',        orderId,
-    'userId',         userId,
-    'itemId',         itemId,
-    'amountCents',    String(amountCents),
-    'idempotencyKey', idempotencyKey,
-    'timestamp',      Date.now().toString()
-  );
-  console.log(`[Stream] OrderReserved published → entry ${id}`);
-  return id;
-}
-
-/**
- * Publish an OrderConfirmed event.
- */
-async function publishOrderConfirmed({ orderId, userId, itemId }) {
-  const redis = getRedisClient();
-  return redis.xadd(
-    STREAM_KEY, '*',
-    'event',   'OrderConfirmed',
-    'orderId', orderId,
-    'userId',  userId,
-    'itemId',  itemId,
-    'timestamp', Date.now().toString()
-  );
-}
-
-/**
- * Publish an OrderExpired event (from auto-reclaim worker).
- */
-async function publishOrderExpired({ orderId, userId, itemId }) {
-  const redis = getRedisClient();
-  return redis.xadd(
-    STREAM_KEY, '*',
-    'event',   'OrderExpired',
-    'orderId', orderId,
-    'userId',  userId,
-    'itemId',  itemId,
-    'timestamp', Date.now().toString()
-  );
-}
-
-module.exports = { initStream, publishOrderReserved, publishOrderConfirmed, publishOrderExpired, STREAM_KEY, GROUP_NAME };
+module.exports = { initStream, STREAM_KEY, GROUP_NAME };
 
