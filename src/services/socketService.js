@@ -9,11 +9,6 @@ const { Server }                   = require('socket.io');
 const { createAdapter }            = require('@socket.io/redis-adapter');
 const { getRedisClient }           = require('../config/redis');
 const { verifyJwt, extractBearer } = require('../middleware/auth');
-const {
-  getMetricsHistory,
-  getMetricsWindow,
-  getLiveInventorySnapshot,
-}                                  = require('./metricsService');
 const env                          = require('../config/env');
 
 function initSocket(httpServer) {
@@ -21,7 +16,7 @@ function initSocket(httpServer) {
   const subClient = pubClient.duplicate();
 
   const io = new Server(httpServer, {
-    cors:       { origin: '*' },
+    cors: { origin: '*' },
     transports: ['websocket', 'polling'],
   });
 
@@ -34,7 +29,7 @@ function initSocket(httpServer) {
 
     if (token) {
       const payload = verifyJwt(token, env.JWT_SECRET);
-      const sub     = payload?.sub || payload?.userId;
+      const sub = payload?.sub || payload?.userId;
       if (!sub || typeof sub !== 'string') {
         return next(new Error('Unauthorized'));
       }
@@ -56,7 +51,7 @@ function initSocket(httpServer) {
 
     socket.on('subscribe', (data) => {
       const requestedId = data && typeof data.userId === 'string' ? data.userId : null;
-      const targetId    = socket.userId || requestedId;
+      const targetId = socket.userId || requestedId;
 
       if (!targetId) {
         socket.emit('error', { message: 'Missing or invalid userId' });
@@ -72,11 +67,13 @@ function initSocket(httpServer) {
     socket.on('disconnect', () => {
       console.log(`[Socket] Client disconnected: ${socket.id}`);
     });
+
+
   });
 
   subClient.subscribe('order:events', (err) => {
     if (err) console.error('[Socket] Pub/Sub subscribe error:', err.message);
-    else     console.log('[Socket] Subscribed to order:events channel');
+    else console.log('[Socket] Subscribed to order:events channel');
   });
 
   subClient.on('message', (_channel, message) => {
@@ -94,31 +91,7 @@ function initSocket(httpServer) {
     }
   });
 
-  // Read-only live dashboard namespace: 60s history on connect + 500ms ticks while clients are connected
-  const dashNs = io.of('/dashboard');
-
-  dashNs.on('connection', (socket) => {
-    getMetricsHistory(60)
-      .then((history) => socket.emit('history', history))
-      .catch((err) => console.error('[Socket] Dashboard history error:', err.message));
-  });
-
-  const tickTimer = setInterval(async () => {
-    if (dashNs.sockets.size === 0) return;
-    try {
-      const [traffic, snapshot] = await Promise.all([
-        getMetricsWindow(3),
-        getLiveInventorySnapshot(),
-      ]);
-      dashNs.local.emit('tick', { ...traffic, ...snapshot, ts: Date.now() });
-    } catch (err) {
-      console.error('[Socket] Dashboard tick error:', err.message);
-    }
-  }, 500);
-  if (tickTimer.unref) tickTimer.unref();
-
   httpServer.once('close', () => {
-    clearInterval(tickTimer);
     subClient.disconnect();
   });
 

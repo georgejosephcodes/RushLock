@@ -64,6 +64,8 @@ async function checkout(req, res) {
       });
     }
 
+    const effectiveHoldTtl = meta.holdTtlSeconds || env.HOLD_TTL_SECONDS;
+
     // Atomic lookup/DECR/XADD/SET mapping in a single Lua transaction
     const result = await reserveStock({
       orderId,
@@ -73,6 +75,7 @@ async function checkout(req, res) {
       idempotencyKey,
       reservationKey,
       mappingTtlSeconds: COMPLETED_TTL_SEC,
+      holdTtlSeconds:    effectiveHoldTtl,
     });
 
     if (result.status === 'ALREADY_RESERVED') {
@@ -92,7 +95,7 @@ async function checkout(req, res) {
     const finalOrderId  = result.orderId || orderId;
     const holdExpiresAt = result.expireAt
       ? new Date(result.expireAt)
-      : new Date(Date.now() + env.HOLD_TTL_SECONDS * 1000);
+      : new Date(Date.now() + effectiveHoldTtl * 1000);
 
     if (result.status === 'SUCCESS') {
       getRedisClient().publish('order:events', JSON.stringify({

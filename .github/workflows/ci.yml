@@ -32,7 +32,7 @@ jobs:
           cp .env.example .env
           sed -i 's/^RATE_LIMIT_PER_SECOND=.*/RATE_LIMIT_PER_SECOND=10000/' .env
           cat << 'EOF' > .env.local
-          DATABASE_URL=postgresql://flashdrop:flashdrop@localhost:5433/flashdrop
+          DATABASE_URL=postgresql://rushlock:rushlock@localhost:5433/rushlock
           REDIS_URL=redis://localhost:6380
           EOF
 

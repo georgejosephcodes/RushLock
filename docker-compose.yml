@@ -19,73 +19,40 @@ services:
     image: postgres:16-alpine
     container_name: rushlock-postgres
     environment:
-      POSTGRES_USER: flashdrop
-      POSTGRES_PASSWORD: flashdrop
-      POSTGRES_DB: flashdrop
+      POSTGRES_USER: rushlock
+      POSTGRES_PASSWORD: rushlock
+      POSTGRES_DB: rushlock
     ports:
       - "5433:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U flashdrop -d flashdrop"]
+      test: ["CMD-SHELL", "pg_isready -U rushlock -d rushlock"]
       interval: 3s
       timeout: 3s
       retries: 5
     restart: unless-stopped
 
-  app-1:
+  app:
     build: .
-    container_name: rushlock-app-1
+    container_name: rushlock-app
     env_file: .env
-    environment:
-      - INSTANCE_ID=app-1
-      - PORT=3000
-      - SIMULATE_BASE_URL=http://nginx
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 2s
-      timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
-  app-2:
-    build: .
-    container_name: rushlock-app-2
-    env_file: .env
-    environment:
-      - INSTANCE_ID=app-2
-      - PORT=3000
-      - SIMULATE_BASE_URL=http://nginx
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 2s
-      timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
-  nginx:
-    image: nginx:alpine
-    container_name: rushlock-nginx
     ports:
-      - "8080:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - "8080:3000"
+    environment:
+      - INSTANCE_ID=app
+      - PORT=3000
     depends_on:
-      app-1:
+      redis:
         condition: service_healthy
-      app-2:
+      postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
     restart: unless-stopped
 
   db-sync-worker:

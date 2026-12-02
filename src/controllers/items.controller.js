@@ -4,11 +4,12 @@ const { getRedisClient } = require('../config/redis');
 const { seedItemStock }  = require('../services/redisService');
 
 const createItemSchema = z.object({
-  title:         z.string().min(1).max(120),
-  description:   z.string().optional(),
-  priceCents:    z.number().int().positive(),
-  totalStock:    z.number().int().positive(),
-  saleStartAt:   z.string().datetime(),
+  title:          z.string().min(1).max(120),
+  description:    z.string().optional(),
+  priceCents:     z.number().int().positive(),
+  totalStock:     z.number().int().positive(),
+  saleStartAt:    z.string().datetime(),
+  holdTtlSeconds: z.number().int().min(1).max(86400).optional(),
 });
 
 /**
@@ -51,7 +52,7 @@ async function createItem(req, res) {
       return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
     }
 
-    const { title, description, priceCents, totalStock, saleStartAt } = parsed.data;
+    const { title, description, priceCents, totalStock, saleStartAt, holdTtlSeconds } = parsed.data;
 
     const { rows } = await query(
       `INSERT INTO items (title, description, price_cents, total_stock, available_stock, sale_start_at)
@@ -63,7 +64,11 @@ async function createItem(req, res) {
     const item    = rows[0];
     createdItemId = item.id;
 
-    await seedItemStock(item.id, totalStock, { priceCents, saleStartAt });
+    await seedItemStock(item.id, totalStock, {
+      priceCents,
+      saleStartAt,
+      ...(holdTtlSeconds ? { holdTtlSeconds } : {}),
+    });
 
     return res.status(201).json(item);
 

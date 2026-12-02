@@ -30,6 +30,9 @@ redis.call('ZREM', KEYS[2], ARGV[1])
 
 if deleted == 1 and itemId then
   redis.call('INCR', 'item:' .. itemId .. ':stock')
+  if userId then
+    redis.call('SREM', 'item:' .. itemId .. ':buyers', userId)
+  end
   local streamId = redis.call(
     'XADD', KEYS[3], '*',
     'event',     'OrderExpired',

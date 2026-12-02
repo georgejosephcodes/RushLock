@@ -1,12 +1,12 @@
-# RushLock ⚡
+# RushLock
 
 [![CI](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml)
 
 **Live API Playground:** [flashdrop-fogw.onrender.com/docs](https://flashdrop-fogw.onrender.com/docs) *(Render free tier — allow ~15s cold wake on first load)*
 
-> High-concurrency flash sale & ticket booking engine — built to handle the exact problem Ticketmaster, BookMyShow, and Nike SNKRS face: **10,000+ users attempting to buy 100 items at the exact same second.**
+> High-concurrency flash sale & ticket booking engine — built to handle the exact problem Ticketmaster, BookMyShow, and Nike SNKRS face: **10,000+ requests competing for 100 items at the exact same second without overselling or crashing the database.**
 
-RushLock eliminates database row-locking bottlenecks by decoupling the ingest layer, using **Redis atomic Lua scripts** for sub-millisecond stock reservation, **Redis Streams** as an ordered event sequencer, and persisting data asynchronously via a **Write-Behind buffering pipeline** with real-time **WebSocket push notifications**.
+RushLock eliminates PostgreSQL row-locking bottlenecks by moving the hot reservation path into **Redis atomic Lua scripts** (sub-millisecond stock decrement, per-user cap, synchronous hold creation, and Redis `TIME` clock), sequencing state transitions through **Redis Streams**, persisting asynchronously via a **Write-Behind batching worker**, and pushing live status updates over **Socket.IO + Redis Pub/Sub**.
 
 ---
 
@@ -14,37 +14,31 @@ RushLock eliminates database row-locking bottlenecks by decoupling the ingest la
 
 ```mermaid
 flowchart TD
-    C["Client Burst (10,000+ req / 200 conns)"] -->|POST /api/orders/checkout| A1["Express API (app)"]
+    C["Client Burst (10,000 req / 200 conns)"] -->|"POST /api/orders/checkout"| A1["Express API (app)"]
 
     subgraph Ingest["Synchronous Ingest Path (Redis In-Memory)"]
         direction TB
-        MW["Idempotency (SET NX) → Rate Limiter"]
-        LUA["reserve_stock.lua (Atomic GET + DECR)"]
+        MW["JWT Auth → Token-Bucket Rate Limit (IP + User) → Idempotency Lease (SET NX)"]
+        LUA["reserve_stock.lua (Redis TIME · 1/User Cap · GET/DECR · SET hold · ZADD holds:expiry · XADD)"]
         MW --> LUA
     end
 
     A1 --> MW
 
-    LUA -->|"stock <= 0"| S409["409 SOLD_OUT (Immediate Reject)"]
-    LUA -->|"stock > 0"| XADD["XADD orders:stream → 202 RESERVED"]
+    LUA -->|"stock <= 0 / already reserved"| S409["409 SOLD_OUT / ALREADY_RESERVED"]
+    LUA -->|"stock > 0"| R202["202 RESERVED + PUBLISH order:events"]
 
-    subgraph Async["Asynchronous Consumer Groups & Workers"]
+    subgraph Async["Asynchronous Background Workers (or EMBED_WORKERS=true)"]
         direction LR
-        OP["orderProcessorWorker (Group: orderProcessors)"]
-        AR["autoReclaimWorker (Polls holds:expiry every 5s)"]
-        DBS["dbSyncWorker + syncService (Group: dbSyncers)"]
+        AR["autoReclaimWorker (Polls holds:expiry every 2s)"]
+        DBS["dbSyncWorker + syncService (Group: dbSyncers + XAUTOCLAIM)"]
     end
 
-    XADD --> OP
-    XADD --> DBS
+    R202 -->|"XADD orders:stream"| DBS
+    R202 -->|"Socket.IO room:user_{id}"| C
 
-    OP -->|"SET hold + ZADD holds:expiry"| REDIS[("Redis 7 (Stock · Holds · Stream · Pub/Sub)")]
-    OP -->|"PUBLISH order:events"| WS["Socket.io + Redis Adapter"]
-    WS -->|"room:user_{id}"| C
-
-    AR -->|"Expired → INCR stock + OrderExpired"| REDIS
-    AR -->|"XADD OrderExpired"| DBS
-    DBS -->|"Bulk UPSERT (50 rows or 500ms)"| PG[("PostgreSQL 16 (Durable System of Record)")]
+    AR -->|"reclaim_hold.lua → INCR stock + SREM buyer + XADD OrderExpired"| REDIS[("Redis 7 (Stock · Holds · Stream · Pub/Sub)")]
+    DBS -->|"Bulk UPSERT (50 rows or 500ms, pool max 10)"| PG[("PostgreSQL 16 / Neon DB")]
 ```
 
 ---
@@ -57,35 +51,32 @@ sequenceDiagram
     actor User
     participant API as Express API
     participant Redis as Redis (Lua + Stream + Holds)
-    participant Workers as Async Workers (Processor / Reclaim / DBSync)
+    participant Workers as Workers (Reclaim / DBSync)
     participant DB as PostgreSQL 16
 
-    User->>API: POST /api/orders/checkout (X-Idempotency-Key)
-    API->>Redis: SET idempotency:{key} NX EX 86400
-    API->>Redis: EVALSHA reserve_stock.lua
-    alt Stock == 0
-        Redis-->>API: 0 (SOLD_OUT)
+    User->>API: POST /api/orders/checkout (Bearer JWT, X-Idempotency-Key)
+    API->>Redis: Token-bucket Lua check (per-IP & per-user)
+    API->>Redis: SET idempotency:{userId}:{key} NX EX 30 (heartbeat lease)
+    API->>Redis: EVALSHA reserve_stock.lua (Redis TIME clock)
+    alt Stock == 0 or User Already Reserved
+        Redis-->>API: SOLD_OUT / ALREADY_RESERVED
         API-->>User: 409 Conflict (Immediate)
     else Stock > 0
-        Redis-->>API: 1 (Stock decremented atomically)
-        API->>Redis: XADD orders:stream OrderReserved
-        API-->>User: 202 Accepted (orderId, holdExpiresAt)
+        Redis-->>API: RESERVED (DECR stock + SET hold + ZADD holds:expiry + XADD OrderReserved)
+        API-->>User: 202 Accepted (orderId, holdExpiresAt) + WS order:reserved
     end
 
-    Workers->>Redis: XREADGROUP orderProcessors → SET hold + ZADD holds:expiry
-    Workers-->>User: WebSocket push (order:reserved)
-    Workers->>DB: Write-Behind bulk UPSERT (50 records or 500ms)
+    Workers->>Redis: XREADGROUP dbSyncers (50 rows or 500ms)
+    Workers->>DB: Bulk ON CONFLICT (id) DO UPDATE
 
-    alt User Pays Within 10 Minutes
-        User->>API: POST /api/orders/:id/pay
-        API->>Redis: DEL hold:{orderId} + ZREM holds:expiry
-        API->>Redis: XADD orders:stream OrderConfirmed
-        API-->>User: 200 OK (CONFIRMED)
-        Workers-->>User: WebSocket push (order:confirmed)
+    alt User Pays Within Hold TTL
+        User->>API: POST /api/orders/:id/pay (Bearer JWT)
+        API->>Redis: EVALSHA claim_hold.lua (verify owner + expiry, DEL hold, ZREM, XADD OrderConfirmed)
+        API-->>User: 200 OK (CONFIRMED) + WS order:confirmed
     else Hold Expires (Timeout)
-        Workers->>Redis: ZRANGEBYSCORE holds:expiry 0 now
-        Workers->>Redis: INCR item:{id}:stock + XADD OrderExpired
-        Workers-->>User: WebSocket push (order:expired)
+        Workers->>Redis: ZRANGEBYSCORE holds:expiry 0 now → reclaim_hold.lua
+        Workers->>Redis: INCR stock + SREM buyer + XADD OrderExpired
+        Workers-->>User: WS order:expired
     end
 ```
 
@@ -93,30 +84,31 @@ sequenceDiagram
 
 ## Why Not Just Use a Database?
 
-| Architecture | Race Conditions | DB Load at 10k req/s | Inventory on Crash |
+| Architecture | Race Conditions | DB Load at Burst | Inventory on Crash |
 |---|---|---|---|
-| Traditional SQL (`SELECT FOR UPDATE`) | ❌ Row lock contention | ❌ Crashes | ✅ Consistent |
-| Redis atomic only (sync DB write) | ✅ Fixed | ❌ Still crashes | ❌ Ghost items |
-| **RushLock (Redis Lua + Streams + Write-Behind)** | ✅ Fixed | ✅ < 10 connections | ✅ Stream PEL replay |
+| Traditional SQL (`SELECT FOR UPDATE`) | Row lock contention | Connection pool saturation | Consistent |
+| Redis atomic only (sync DB write) | Prevented | DB still in hot path | Ghost items |
+| **RushLock (Redis Lua + Streams + Write-Behind)** | Prevented | Bounded (3–10 connections) | Stream `XAUTOCLAIM` + idempotency leases |
 
 ---
 
-## Benchmark Results
+## Measured Benchmark & Verification Proofs
 
-> Seeded item with `totalStock = 100`, fired 10,000 unique requests in burst with 200 concurrent connections (`autocannon` with `idReplacement`).
+Measured locally on the Docker Compose stack (`app` + `db-sync-worker` + `reclaim-worker` + `redis` + `postgres`), seeding `totalStock = 100` and firing **10,000 unique checkout requests across 200 concurrent keep-alive connections** (`RATE_LIMIT_PER_SECOND=10000`, `x-dev-user-id` auth mode):
 
-| Metric | Result |
+| Metric | Measured Result |
 |---|---|
-| Ingest throughput | **2,500 req/s** |
-| Latency p50 | **55 ms** |
-| Latency p95 | **71 ms** |
-| Latency p99 | **844 ms** |
-| Orders created | **100 / 100** |
-| Oversold units | **0** |
-| 5xx errors | **0** |
-| DB connections under load | < 10 |
+| Ingest throughput (`docker compose` single `app`) | **3,334 req/s** avg (**4,979 req/s** peak, `3.03s` total) |
+| Latency p50 / p95 / p99 | **39 ms / 53 ms / 170 ms** |
+| Host single-process benchmark (`node src/server.js`) | **5,000 req/s** (`p50 31 ms`, `p95 71 ms`, `p99 73 ms`) |
+| Orders created (`2xx`) | **100 / 100** |
+| Rejected (`4xx SOLD_OUT`) | **9,900 / 10,000** |
+| Server errors (`5xx`) | **0** |
+| Oversold units (`npm run verify`) | **0** (`redis_stock (0) + active_orders (100) = 100`, 0 duplicate keys) |
+| PostgreSQL active connections (`pg_stat_activity`) | **3** |
+| Integration test suite (`npm test`) | **12 / 12 passed** |
 
-> Run `npm test`, `npm run benchmark`, then `npm run verify` to reproduce these results.
+> **Why single API server instead of Nginx + multi-replica locally?** We benchmarked both side-by-side (`10,000` requests, `200` connections): Nginx + 2 containers delivered `5,002 req/s` (`p95 98 ms`, `p99 245 ms`), whereas a single Node process delivered `5,000 req/s` with **>3x lower tail latency** (`p95 71 ms`, `p99 73 ms`) and aligns directly with Render + Redis KV + Neon DB deployment (`EMBED_WORKERS=true`).
 
 ---
 
@@ -126,12 +118,12 @@ sequenceDiagram
 |---|---|
 | API | Node.js + Express |
 | API Docs | Scalar — interactive OpenAPI 3.1 playground at `/docs` |
-| In-Memory Core | Redis 7 — Streams + Lua scripts + Sorted Sets + Pub/Sub |
-| Real-Time | Socket.io + `@socket.io/redis-adapter` |
-| Database | PostgreSQL 16 |
+| In-Memory Core | Redis 7 — Lua scripts + Streams + Sorted Sets + Pub/Sub |
+| Real-Time | Socket.IO + `@socket.io/redis-adapter` |
+| Database | PostgreSQL 16 (or Neon DB in production) |
 | Validation | Zod |
 | Load Testing | Autocannon |
-| Infrastructure | Docker Compose (6 services) |
+| Infrastructure | Docker Compose (5 services locally) / Render Blueprint (`render.yaml`, `EMBED_WORKERS=true`) |
 
 ---
 
@@ -146,33 +138,36 @@ cd RushLock
 
 # 2. Configure
 cp .env.example .env
-# Create .env.local with localhost:5433 / localhost:6380 for running host scripts
+# Create .env.local with localhost:5433 / localhost:6380 for host scripts & tests:
+#   DATABASE_URL=postgresql://rushlock:rushlock@localhost:5433/rushlock
+#   REDIS_URL=redis://localhost:6380
 
-# 3. Boot everything (API, 3 workers, Redis, Postgres)
-docker compose up --build
+# 3. Boot everything (app, db-sync-worker, reclaim-worker, Redis, Postgres)
+docker compose up -d --build
 ```
 
 **Visit `http://localhost:8080/docs`** — Scalar API playground loads automatically.
 
 ---
 
-## Running the Benchmark
+## Running Tests & Benchmarks
 
 ```bash
-# 1. Make sure docker compose is running (with RATE_LIMIT_PER_SECOND=10000 in .env)
+# 1. Run full integration suite (12 tests: races, idempotency, JWT, token bucket, XAUTOCLAIM, shutdown)
+npm test
 
-# 2. Seed a benchmark item (stock = 100; pass -H "x-admin-token: $ADMIN_TOKEN" if ADMIN_TOKEN is set)
-curl -s -X POST http://localhost:8080/api/items \
+# 2. Seed a benchmark item (ensure RATE_LIMIT_PER_SECOND=10000 in .env for load testing)
+ITEM_ID=$(curl -sf -X POST http://localhost:8080/api/items \
   -H "Content-Type: application/json" \
   ${ADMIN_TOKEN:+-H "x-admin-token: $ADMIN_TOKEN"} \
   -d '{"title":"Benchmark Drop","priceCents":100,"totalStock":100,"saleStartAt":"2026-01-01T00:00:00Z"}' \
-  | jq -r .id
+  | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).id))")
 
-# 3. Run the load test (replace <uuid> with the ID from step 2)
-ITEM_ID=<uuid> npm run benchmark
+# 3. Fire 10,000 checkout requests across 200 concurrent connections
+ITEM_ID="$ITEM_ID" npm run benchmark
 
-# 4. Verify zero overselling & DB conservation
-ITEM_ID=<uuid> TOTAL_STOCK=100 npm run verify
+# 4. Verify zero overselling, inventory conservation & zero duplicate orders
+ITEM_ID="$ITEM_ID" TOTAL_STOCK=100 npm run verify
 ```
 
 ---
@@ -185,15 +180,16 @@ ITEM_ID=<uuid> TOTAL_STOCK=100 npm run verify
 | `POST` | `/api/items` | `x-admin-token` (required in prod) | Create + seed item (admin) |
 | `POST` | `/api/orders/checkout` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Atomic reserve (1/user cap) — returns 202 or 409 |
 | `POST` | `/api/orders/:id/pay` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Confirm payment, clear hold |
-| `GET` | `/api/metrics` | None | Live stock, holds, stream length |
+| `GET` | `/api/metrics` | None | Live Redis stock, pending holds, DB order counts & stream length |
 | `GET` | `/health` | None | Instance health check |
+| `GET` | `/docs` | None | Scalar OpenAPI 3.1 playground (`/` redirects here) |
 
 **Required header on checkout:**
 ```
 X-Idempotency-Key: <client-generated-uuid>
 ```
 
-**WebSocket events** (Socket.io):
+**WebSocket events** (Socket.IO):
 ```js
 socket.emit('subscribe', { userId: 'usr_xxx' })
 // Receives:
@@ -206,17 +202,17 @@ socket.emit('subscribe', { userId: 'usr_xxx' })
 
 ## Key Engineering Decisions
 
-**1. Sorted set for expiry, not keyspace notifications**
-Redis keyspace notifications drop events on reconnect. Polling `holds:expiry` (a sorted set scored by expiry timestamp) is reliable — entries stay until explicitly removed.
+**1. Synchronous holds inside `reserve_stock.lua` + Redis `TIME` clock**
+Creating `hold:{orderId}` and `holds:expiry` inside the same Lua transaction as stock decrement eliminates the race where an immediate `/pay` right after `202` could hit `410`. Using `redis.call('TIME')` inside all Lua scripts avoids Node clock skew.
 
-**2. Write-Behind threshold**
-Flush on 50 records **or** 500ms elapsed — whichever comes first. Prevents both latency spikes (too infrequent) and DB hammer (too frequent).
+**2. Sorted set (`holds:expiry`) for expiry, not keyspace notifications**
+Redis keyspace notifications drop events on reconnect. Polling `holds:expiry` every 2s via `autoReclaimWorker` is durable — expired holds stay until `reclaim_hold.lua` atomically increments stock and removes the buyer from `item:{itemId}:buyers`.
 
-**3. Two consumer groups on the same stream**
-`orderProcessors` (creates holds, pushes WebSocket) and `dbSyncers` (persists to Postgres) are independent — a slow DB never blocks real-time push.
+**3. Write-Behind batching + `XAUTOCLAIM` crash recovery**
+`dbSyncWorker` flushes on 50 records **or** 500ms elapsed using idempotent `ON CONFLICT (id) DO UPDATE` with batch deduplication, capping `pg` pool connections (`max: 10`) and reclaiming stuck PEL entries via `XAUTOCLAIM`.
 
-**4. `ON CONFLICT (id) DO UPDATE` with batch deduplication**
-Makes every DB sync flush idempotent across `OrderReserved`, `OrderConfirmed`, and `OrderExpired` transitions without duplicate key failures.
+**4. Single-service Render deployment (`EMBED_WORKERS=true`)**
+For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js` forks `dbSyncWorker` and `autoReclaimWorker` as child processes and waits for clean drain on `SIGTERM`.
 
 ---
 
@@ -224,17 +220,19 @@ Makes every DB sync flush idempotent across `OrderReserved`, `OrderConfirmed`, a
 
 ```
 src/
-├── server.js                    ← Entry point
+├── server.js                    ← Entry point (+ optional EMBED_WORKERS)
 ├── config/                      ← env, redis, db singletons
 ├── routes/                      ← checkout, payment, items, metrics
 ├── controllers/                 ← checkout, payment, items
-├── middleware/                  ← user context, idempotency, rate limiter
+├── middleware/                  ← auth (JWT), admin, idempotency, rateLimiter
 ├── services/                    ← redisService, streamService, syncService, socketService
-├── workers/                     ← orderProcessor, autoReclaim, dbSync
-├── scripts/reserve_stock.lua    ← Atomic stock decrement
+├── workers/                     ← autoReclaimWorker, dbSyncWorker
+├── scripts/                     ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua
 └── docs/                        ← openapi.json
 benchmark/
 ├── load-test.js                 ← Autocannon 10k requests
 └── verify-integrity.js          ← Zero-oversell assertion
+tests/rushlock.test.js           ← 12 Jest integration tests
 sql/init.sql                     ← PostgreSQL schema
+render.yaml                      ← Render single-service + KV blueprint
 ```

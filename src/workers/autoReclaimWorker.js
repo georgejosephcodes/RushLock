@@ -10,7 +10,7 @@ require('dotenv').config();
 const { getRedisClient } = require('../config/redis');
 const { reclaimHold }    = require('../services/redisService');
 
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = 2000;
 
 async function reclaimExpired(redis) {
   const now = Date.now();

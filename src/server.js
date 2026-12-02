@@ -23,14 +23,6 @@ const { query }                  = require('./config/db');
 const { loadLuaScript }          = require('./services/redisService');
 const { initStream }             = require('./services/streamService');
 const { initSocket }             = require('./services/socketService');
-const { requireAdmin }           = require('./middleware/admin');
-const { runSimulation }          = require('./services/simulatorService');
-const {
-  metricsMiddleware,
-  startMetricsFlusher,
-  stopMetricsFlusher,
-  flushMetrics,
-}                                = require('./services/metricsService');
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 const checkoutRoutes = require('./routes/checkout.routes');
@@ -44,7 +36,6 @@ const server = http.createServer(app);
 
 app.set('trust proxy', 1);
 app.use(express.json());
-app.use(metricsMiddleware);
 
 // ── Root redirect & health check ─────────────────────────────────────────────
 app.get('/', (_req, res) => res.redirect('/docs'));
@@ -58,23 +49,6 @@ app.use('/api/orders/checkout', checkoutRoutes);
 app.use('/api/orders',          paymentRoutes);
 app.use('/api/items',           itemsRoutes);
 app.use('/api/metrics',         metricsRoutes);
-
-app.post('/api/simulate', requireAdmin, async (req, res) => {
-  try {
-    const clamp = (v, def, max) => Math.min(max, Math.max(1, parseInt(v, 10) || def));
-    const summary = await runSimulation({
-      itemId:          typeof req.body?.itemId === 'string' ? req.body.itemId : null,
-      normalBuyers:    clamp(req.body?.normalBuyers, 20, 100),
-      spamBots:        clamp(req.body?.spamBots, 2, 10),
-      spamBurst:       clamp(req.body?.spamBurst, 15, 50),
-      paymentFailures: clamp(req.body?.paymentFailures, 5, 25),
-    });
-    return res.json(summary);
-  } catch (err) {
-    console.error('[Simulate] Error:', err);
-    return res.status(500).json({ error: err.message || 'Simulation failed' });
-  }
-});
 
 // ── Scalar interactive API docs at /docs ─────────────────────────────────────
 app.use('/docs', apiReference({
@@ -114,9 +88,8 @@ async function start() {
   // 2. Create Stream consumer groups (idempotent — safe to call on every boot)
   await initStream();
 
-  // 3. Attach Socket.io + Redis Pub/Sub bridge + metrics flusher
+  // 3. Attach Socket.io + Redis Pub/Sub bridge
   initSocket(server);
-  startMetricsFlusher();
 
   // 4. Optionally run workers in child processes (for single-service PaaS like Render)
   if (env.EMBED_WORKERS === 'true') {
@@ -160,13 +133,11 @@ function waitForWorkersExit(timeoutMs = 8000) {
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
 process.on('SIGTERM', () => {
   console.log('[RushLock] SIGTERM — closing HTTP server & draining workers...');
-  stopMetricsFlusher();
   for (const w of workers) w.kill('SIGTERM');
 
   const serverClosed = new Promise(resolve => server.close(resolve));
-  const metricsFlushed = flushMetrics().catch(() => {});
 
-  Promise.all([serverClosed, metricsFlushed, waitForWorkersExit()]).then(() => {
+  Promise.all([serverClosed, waitForWorkersExit()]).then(() => {
     console.log('[RushLock] Shutdown complete');
     process.exit(0);
   });

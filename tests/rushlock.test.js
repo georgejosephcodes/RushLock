@@ -94,7 +94,7 @@ async function waitForCondition(fn, timeoutMs = 8000, intervalMs = 150) {
 beforeAll(async () => {
   redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6380');
   pool  = new Pool({
-    connectionString: process.env.DATABASE_URL || 'postgresql://flashdrop:flashdrop@localhost:5433/flashdrop',
+    connectionString: process.env.DATABASE_URL || 'postgresql://rushlock:rushlock@localhost:5433/rushlock',
     max: 2,
   });
   const res = await fetch(`${BASE_URL}/health`);
@@ -243,6 +243,14 @@ describe('RushLock Integration Tests', () => {
       return rows[0]?.status === 'EXPIRED' ? rows[0] : null;
     });
     expect(row.status).toBe('EXPIRED');
+
+    // After hold expires & is reclaimed, the same user can retry buying
+    const retryAfterExpiry = await checkoutRequest({
+      itemId:         item.id,
+      userId:         'slow_user',
+      idempotencyKey: uuidv4(),
+    });
+    expect(retryAfterExpiry.status).toBe(202);
   });
 
   test('6. DB sync XAUTOCLAIM recovers pending entries belonging to a different dead consumer', async () => {
@@ -568,7 +576,7 @@ describe('RushLock Integration Tests', () => {
     expect(await redis.get(`item:${item.id}:stock`)).toBe('0');
   });
 
-  test('11. Token-bucket rate limiter sets Retry-After on 429 and Nginx balances across app replicas', async () => {
+  test('11. Token-bucket rate limiter sets Retry-After on 429', async () => {
     const prevIpRate   = process.env.RATE_LIMIT_PER_SECOND;
     const prevUserRate = process.env.USER_RATE_LIMIT_PER_SECOND;
     process.env.RATE_LIMIT_PER_SECOND      = '100';
@@ -606,20 +614,11 @@ describe('RushLock Integration Tests', () => {
       await new Promise(resolve => server.close(resolve));
       getRedisClient().disconnect();
     }
-
-    // Verify Nginx fans /health across app-1 and app-2 replicas
-    const healths = await Promise.all(
-      Array.from({ length: 20 }, () => fetch(`${BASE_URL}/health`).then(r => r.json()))
-    );
-    const instances = new Set(healths.map(h => h.instance));
-    expect(instances.has('app-1')).toBe(true);
-    expect(instances.has('app-2')).toBe(true);
   });
 
-  test('12. Clean embedded-worker SIGTERM shutdown and distributed latency histogram metrics', async () => {
+  test('12. Clean embedded-worker SIGTERM shutdown', async () => {
     const { spawn } = require('child_process');
 
-    // 1. Clean EMBED_WORKERS=true SIGTERM shutdown
     const child = spawn(process.execPath, ['src/server.js'], {
       env: {
         ...process.env,
@@ -650,90 +649,5 @@ describe('RushLock Integration Tests', () => {
 
     expect(exitCode).toBe(0);
     expect(stdout).toContain('Shutdown complete');
-
-    // 2. Distributed latency histograms flushed to metrics:<unix_sec>
-    const {
-      recordRequest,
-      flushMetrics,
-      getMetricsWindow,
-    } = require('../src/services/metricsService');
-
-    const sec = Math.floor(Date.now() / 1000);
-    for (let i = 0; i < 6; i++) recordRequest(202, 8, sec);
-    for (let i = 0; i < 3; i++) recordRequest(409, 40, sec);
-    recordRequest(429, 80, sec);
-
-    await flushMetrics();
-
-    const hashKey = `metrics:${sec}`;
-    const ttl     = await redis.ttl(hashKey);
-    expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(120);
-
-    const summary = await getMetricsWindow(3);
-    expect(summary.totalReq).toBeGreaterThanOrEqual(10);
-    expect(summary.rps).toBeGreaterThan(0);
-    expect(summary.p50Ms).toBeGreaterThan(0);
-    expect(summary.p95Ms).toBeGreaterThanOrEqual(summary.p50Ms);
-    expect(summary.statuses['409']).toBeGreaterThanOrEqual(3);
-    expect(summary.statuses['429']).toBeGreaterThanOrEqual(1);
-    expect(Object.keys(summary.instances).length).toBeGreaterThanOrEqual(1);
-  });
-
-  test('13. Socket.IO /dashboard emits history + tick and POST /api/simulate exercises real routes', async () => {
-    // 1. Verify /dashboard namespace emits history on connect and 500ms tick
-    const { initSocket }     = require('../src/services/socketService');
-    const { getRedisClient } = require('../src/config/redis');
-
-    const srv = http.createServer();
-    const io  = initSocket(srv);
-    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
-    const port = srv.address().port;
-
-    try {
-      const hsRes = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling`);
-      const hsTxt = await hsRes.text();
-      const { sid } = JSON.parse(hsTxt.slice(1));
-
-      await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`, {
-        method: 'POST',
-        body:   '40/dashboard,',
-      });
-
-      const pollBody = await waitForCondition(async () => {
-        const r = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`);
-        const t = await r.text();
-        return t.includes('"history"') ? t : null;
-      }, 3000, 100);
-      expect(pollBody).toContain('42/dashboard,["history"');
-
-      const tickBody = await waitForCondition(async () => {
-        const r = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`);
-        const t = await r.text();
-        return t.includes('"tick"') ? t : null;
-      }, 3000, 100);
-      expect(tickBody).toContain('42/dashboard,["tick"');
-    } finally {
-      await new Promise(resolve => io.close(resolve));
-      getRedisClient().disconnect();
-    }
-
-    // 2. Verify POST /api/simulate fires normal buyers, spam bots (409/429), and payment failures (403/410)
-    const simHeaders = { 'content-type': 'application/json' };
-    if (process.env.ADMIN_TOKEN) simHeaders['x-admin-token'] = process.env.ADMIN_TOKEN;
-
-    const simRes = await fetch(`${BASE_URL}/api/simulate`, {
-      method:  'POST',
-      headers: simHeaders,
-      body:    JSON.stringify({ normalBuyers: 6, spamBots: 1, spamBurst: 14, paymentFailures: 4 }),
-    });
-    expect(simRes.status).toBe(200);
-    const sim = await simRes.json();
-
-    expect(sim.normal.reserved).toBe(6);
-    expect(sim.normal.confirmed).toBe(4);
-    expect(sim.spam.rateLimited429 + sim.spam.capped409).toBeGreaterThanOrEqual(13);
-    expect(sim.paymentFailures.forbidden403).toBeGreaterThanOrEqual(1);
-    expect(sim.paymentFailures.expired410).toBeGreaterThanOrEqual(1);
   });
 });
