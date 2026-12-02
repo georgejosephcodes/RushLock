@@ -7,7 +7,6 @@
 
 const { Server }         = require('socket.io');
 const { createAdapter }  = require('@socket.io/redis-adapter');
-const { verifyToken }    = require('@clerk/express');
 const { getRedisClient } = require('../config/redis');
 
 let io = null;
@@ -15,7 +14,6 @@ let io = null;
 function initSocket(httpServer) {
   const pubClient = getRedisClient();
   const subClient = pubClient.duplicate();
-  const skipAuth  = process.env.SKIP_AUTH === 'true';
 
   io = new Server(httpServer, {
     cors:       { origin: '*' },
@@ -24,30 +22,10 @@ function initSocket(httpServer) {
 
   io.adapter(createAdapter(pubClient, subClient));
 
-  // Verify Clerk token during handshake when SKIP_AUTH is disabled
-  io.use(async (socket, next) => {
-    if (skipAuth) {
-      const devId = socket.handshake.auth?.userId || socket.handshake.headers['x-dev-user-id'];
-      socket.userId = typeof devId === 'string' && devId ? devId : null;
-      return next();
-    }
-
-    try {
-      const rawAuth = socket.handshake.headers?.authorization || '';
-      const token   = socket.handshake.auth?.token || rawAuth.replace(/^Bearer\s+/i, '');
-      if (!token) {
-        return next(new Error('Unauthorized'));
-      }
-
-      const verified = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY });
-      if (!verified?.sub) {
-        return next(new Error('Unauthorized'));
-      }
-      socket.userId = verified.sub;
-      return next();
-    } catch (err) {
-      return next(new Error('Unauthorized'));
-    }
+  io.use((socket, next) => {
+    const devId = socket.handshake.auth?.userId || socket.handshake.headers['x-dev-user-id'];
+    socket.userId = typeof devId === 'string' && devId ? devId : null;
+    next();
   });
 
   io.on('connection', (socket) => {
@@ -55,7 +33,7 @@ function initSocket(httpServer) {
 
     socket.on('subscribe', (data) => {
       const requestedId = data && typeof data.userId === 'string' ? data.userId : null;
-      const targetId    = skipAuth ? (socket.userId || requestedId) : socket.userId;
+      const targetId    = socket.userId || requestedId;
 
       if (!targetId) {
         socket.emit('error', { message: 'Missing or invalid userId' });

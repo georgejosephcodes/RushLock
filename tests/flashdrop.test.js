@@ -5,8 +5,8 @@
  * idempotency edge cases (>30s slow request, crash expiry, user scoping),
  * authorization, payment-vs-expiry atomicity, and XAUTOCLAIM DB recovery.
  *
- * Requires Docker Compose stack running with SKIP_AUTH=true and
- * RATE_LIMIT_PER_SECOND=10000 (see .env / .env.local).
+ * Requires Docker Compose stack running with RATE_LIMIT_PER_SECOND=10000
+ * (see .env / .env.local).
  */
 
 'use strict';
@@ -284,7 +284,6 @@ describe('FlashDrop Integration Tests', () => {
 
   test('7. Idempotency pending lease renews while in-flight (>TTL) and expires after API crash', async () => {
     process.env.IDEMPOTENCY_PENDING_TTL_SECONDS = '2';
-    process.env.SKIP_AUTH = 'true';
 
     let idempotency;
     let getRedisClient;

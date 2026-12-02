@@ -9,16 +9,7 @@
     { "url": "http://localhost:8080", "description": "Local (Docker Compose)" },
     { "url": "http://localhost:3000", "description": "Local (direct)" }
   ],
-  "security": [{ "BearerAuth": [] }],
   "components": {
-    "securitySchemes": {
-      "BearerAuth": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT",
-        "description": "Clerk session token. Get it from the Clerk dashboard or your frontend `getToken()` call."
-      }
-    },
     "schemas": {
       "Item": {
         "type": "object",
@@ -123,7 +114,6 @@
         "tags": ["Orders"],
         "summary": "Reserve stock — flash sale checkout",
         "description": "Atomically checks and decrements stock via Redis Lua script. Returns 202 immediately and processes asynchronously via Redis Streams. Requires `X-Idempotency-Key` header to prevent duplicate clicks.",
-        "security": [{ "BearerAuth": [] }],
         "parameters": [
           {
             "name": "X-Idempotency-Key",
@@ -154,7 +144,6 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderReservedResponse" } } }
           },
           "400": { "description": "Missing idempotency key or invalid body" },
-          "401": { "description": "Unauthorized — invalid or missing Clerk token" },
           "409": {
             "description": "Sold out",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SoldOutResponse" } } }
@@ -168,7 +157,6 @@
         "tags": ["Orders"],
         "summary": "Confirm payment — finalise reservation",
         "description": "Simulated payment confirmation. Clears the Redis hold and expiry entry, publishes OrderConfirmed to the stream, and pushes a WebSocket notification to the client.",
-        "security": [{ "BearerAuth": [] }],
         "parameters": [
           {
             "name": "id",
@@ -183,7 +171,6 @@
             "description": "Order confirmed",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmedResponse" } } }
           },
-          "401": { "description": "Unauthorized" },
           "410": { "description": "Reservation expired or already processed" }
         }
       }

@@ -3,8 +3,7 @@
  *
  * Mounted in server.js at /docs.
  * Fetches the OpenAPI spec from /openapi.json and renders an interactive
- * playground where you can authenticate with a Clerk Bearer token and
- * execute requests directly from the browser — no frontend needed.
+ * playground where you can execute requests directly from the browser — no frontend needed.
  *
  * Usage: visit http://localhost:8080/docs
  */

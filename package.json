@@ -26,7 +26,6 @@
   "author": "George Joseph",
   "license": "MIT",
   "dependencies": {
-    "@clerk/express": "^2.0.0",
     "@scalar/express-api-reference": "^0.4.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "dotenv": "^16.4.5",

@@ -19,7 +19,7 @@ flowchart TD
 
     subgraph Ingest["Synchronous Ingest Path (Redis In-Memory)"]
         direction TB
-        MW["Idempotency (SET NX) → Rate Limiter → Clerk Auth"]
+        MW["Idempotency (SET NX) → Rate Limiter"]
         LUA["reserve_stock.lua (Atomic GET + DECR)"]
         MW --> LUA
     end
@@ -127,7 +127,6 @@ sequenceDiagram
 | Layer | Technology |
 |---|---|
 | API | Node.js + Express |
-| Auth | Clerk (`@clerk/express`) |
 | API Docs | Scalar — interactive OpenAPI 3.1 playground at `/docs` |
 | In-Memory Core | Redis 7 — Streams + Lua scripts + Sorted Sets + Pub/Sub |
 | Real-Time | Socket.io + `@socket.io/redis-adapter` |
@@ -149,7 +148,6 @@ cd FlashDrop
 
 # 2. Configure
 cp .env.example .env
-# Edit .env — set SKIP_AUTH=true for local dev (no Clerk account needed)
 # Create .env.local with localhost:5433 / localhost:6380 for running host scripts
 
 # 3. Boot everything (Nginx, 2 API replicas, 3 workers, Redis, Postgres)
@@ -186,8 +184,8 @@ ITEM_ID=<uuid> TOTAL_STOCK=100 npm run verify
 |---|---|---|---|
 | `GET` | `/api/items` | None | List all items |
 | `POST` | `/api/items` | None | Create + seed item (admin) |
-| `POST` | `/api/orders/checkout` | Clerk JWT | Atomic reserve — returns 202 or 409 |
-| `POST` | `/api/orders/:id/pay` | Clerk JWT | Confirm payment, clear hold |
+| `POST` | `/api/orders/checkout` | `x-dev-user-id` (optional) | Atomic reserve — returns 202 or 409 |
+| `POST` | `/api/orders/:id/pay` | `x-dev-user-id` (optional) | Confirm payment, clear hold |
 | `GET` | `/api/metrics` | None | Live stock, holds, stream length |
 | `GET` | `/health` | None | Instance health check |
 
@@ -231,7 +229,7 @@ src/
 ├── config/                      ← env, redis, db singletons
 ├── routes/                      ← checkout, payment, items, metrics
 ├── controllers/                 ← checkout, payment, items
-├── middleware/                  ← auth (Clerk), idempotency, rate limiter
+├── middleware/                  ← user context, idempotency, rate limiter
 ├── services/                    ← redisService, streamService, syncService, socketService
 ├── workers/                     ← orderProcessor, autoReclaim, dbSync
 ├── scripts/reserve_stock.lua    ← Atomic stock decrement

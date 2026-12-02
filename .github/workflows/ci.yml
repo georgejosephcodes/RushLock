@@ -30,7 +30,6 @@ jobs:
       - name: Create CI environment files
         run: |
           cp .env.example .env
-          sed -i 's/^SKIP_AUTH=.*/SKIP_AUTH=true/' .env
           sed -i 's/^RATE_LIMIT_PER_SECOND=.*/RATE_LIMIT_PER_SECOND=10000/' .env
           cat << 'EOF' > .env.local
           DATABASE_URL=postgresql://flashdrop:flashdrop@localhost:5433/flashdrop
