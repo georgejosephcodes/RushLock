@@ -11,11 +11,15 @@
  *   7. Listen
  */
 
+const fs                = require('fs');
+const path              = require('path');
+const { fork }          = require('child_process');
 const express           = require('express');
 const http              = require('http');
 const { apiReference }  = require('@scalar/express-api-reference');
 
 const env                        = require('./config/env');
+const { query }                  = require('./config/db');
 const { loadLuaScript }          = require('./services/redisService');
 const { initStream }             = require('./services/streamService');
 const { initSocket }             = require('./services/socketService');
@@ -33,7 +37,9 @@ const server = http.createServer(app);
 app.set('trust proxy', 1);
 app.use(express.json());
 
-// ── Health check ─────────────────────────────────────────────────────────────
+// ── Root redirect & health check ─────────────────────────────────────────────
+app.get('/', (_req, res) => res.redirect('/docs'));
+
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', instance: env.INSTANCE_ID, ts: new Date().toISOString() });
 });
@@ -52,11 +58,31 @@ app.use('/docs', apiReference({
 
 // Serve the raw spec so Scalar can fetch it
 app.get('/openapi.json', (_req, res) => {
-  res.sendFile(require('path').join(__dirname, 'docs/openapi.json'));
+  res.sendFile(path.join(__dirname, 'docs/openapi.json'));
 });
+
+const workers = [];
+
+function startEmbeddedWorkers() {
+  const workerFiles = [
+    'workers/orderProcessorWorker.js',
+    'workers/dbSyncWorker.js',
+    'workers/autoReclaimWorker.js',
+  ];
+  for (const file of workerFiles) {
+    workers.push(fork(path.join(__dirname, file)));
+  }
+  console.log(`[FlashDrop] Embedded ${workers.length} background worker(s)`);
+}
 
 // ── Startup ───────────────────────────────────────────────────────────────────
 async function start() {
+  // 0. Ensure PostgreSQL schema exists (idempotent — safe for managed DBs like Neon)
+  const initSqlPath = path.join(__dirname, '../sql/init.sql');
+  if (fs.existsSync(initSqlPath)) {
+    await query(fs.readFileSync(initSqlPath, 'utf8'));
+  }
+
   // 1. Load Lua script into Redis
   await loadLuaScript();
 
@@ -66,7 +92,12 @@ async function start() {
   // 3. Attach Socket.io + Redis Pub/Sub bridge
   initSocket(server);
 
-  // 4. Start listening
+  // 4. Optionally run workers in child processes (for single-service PaaS like Render)
+  if (env.EMBED_WORKERS === 'true') {
+    startEmbeddedWorkers();
+  }
+
+  // 5. Start listening
   server.listen(env.PORT, () => {
     console.log(`[FlashDrop] ✅  Instance "${env.INSTANCE_ID}" listening on port ${env.PORT}`);
     console.log(`[FlashDrop] 📖  API docs → http://localhost:${env.PORT}/docs`);
@@ -76,6 +107,7 @@ async function start() {
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
 process.on('SIGTERM', () => {
   console.log('[FlashDrop] SIGTERM — closing HTTP server...');
+  for (const w of workers) w.kill('SIGTERM');
   server.close(() => {
     console.log('[FlashDrop] HTTP server closed');
     process.exit(0);

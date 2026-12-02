@@ -7,6 +7,7 @@ function getRedisClient() {
   if (!client) {
     client = new Redis(env.REDIS_URL, {
       maxRetriesPerRequest: null,         // required for blocking commands (XREADGROUP)
+      ...(env.REDIS_URL.startsWith('rediss://') && { tls: { rejectUnauthorized: false } }),
       retryStrategy(times) {
         const delay = Math.min(times * 100, 3000);
         console.log(`[Redis] Reconnecting... attempt ${times} (delay: ${delay}ms)`);

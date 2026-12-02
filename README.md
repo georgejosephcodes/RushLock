@@ -12,10 +12,7 @@ FlashDrop eliminates database row-locking bottlenecks by decoupling the ingest l
 
 ```mermaid
 flowchart TD
-    C["Client Burst (10,000+ req / 200 conns)"] -->|POST /api/orders/checkout| NGX["Nginx Reverse Proxy (ip_hash · rate limit · WS upgrade)"]
-
-    NGX --> A1["Express Replica (app1)"]
-    NGX --> A2["Express Replica (app2)"]
+    C["Client Burst (10,000+ req / 200 conns)"] -->|POST /api/orders/checkout| A1["Express API (app)"]
 
     subgraph Ingest["Synchronous Ingest Path (Redis In-Memory)"]
         direction TB
@@ -25,7 +22,6 @@ flowchart TD
     end
 
     A1 --> MW
-    A2 --> MW
 
     LUA -->|"stock <= 0"| S409["409 SOLD_OUT (Immediate Reject)"]
     LUA -->|"stock > 0"| XADD["XADD orders:stream → 202 RESERVED"]
@@ -41,7 +37,7 @@ flowchart TD
     XADD --> DBS
 
     OP -->|"SET hold + ZADD holds:expiry"| REDIS[("Redis 7 (Stock · Holds · Stream · Pub/Sub)")]
-    OP -->|"PUBLISH order:events"| WS["Socket.io + Redis Adapter (app1 & app2)"]
+    OP -->|"PUBLISH order:events"| WS["Socket.io + Redis Adapter"]
     WS -->|"room:user_{id}"| C
 
     AR -->|"Expired → INCR stock + OrderExpired"| REDIS
@@ -57,7 +53,7 @@ flowchart TD
 sequenceDiagram
     autonumber
     actor User
-    participant API as Express API (app1 / app2)
+    participant API as Express API
     participant Redis as Redis (Lua + Stream + Holds)
     participant Workers as Async Workers (Processor / Reclaim / DBSync)
     participant DB as PostgreSQL 16
@@ -133,7 +129,7 @@ sequenceDiagram
 | Database | PostgreSQL 16 |
 | Validation | Zod |
 | Load Testing | Autocannon |
-| Infrastructure | Docker Compose (8 services) + Nginx |
+| Infrastructure | Docker Compose (6 services) |
 
 ---
 
@@ -150,7 +146,7 @@ cd FlashDrop
 cp .env.example .env
 # Create .env.local with localhost:5433 / localhost:6380 for running host scripts
 
-# 3. Boot everything (Nginx, 2 API replicas, 3 workers, Redis, Postgres)
+# 3. Boot everything (API, 3 workers, Redis, Postgres)
 docker compose up --build
 ```
 
@@ -238,5 +234,4 @@ benchmark/
 ├── load-test.js                 ← Autocannon 10k requests
 └── verify-integrity.js          ← Zero-oversell assertion
 sql/init.sql                     ← PostgreSQL schema
-nginx/nginx.conf                 ← Load balancer config
 ```

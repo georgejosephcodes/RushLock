@@ -6,6 +6,7 @@
     "description": "High-concurrency flash sale & ticket booking engine. Atomic Redis Lua reservations, Redis Streams, Write-Behind PostgreSQL sync, and real-time WebSocket push."
   },
   "servers": [
+    { "url": "/", "description": "Current host" },
     { "url": "http://localhost:8080", "description": "Local (Docker Compose)" },
     { "url": "http://localhost:3000", "description": "Local (direct)" }
   ],

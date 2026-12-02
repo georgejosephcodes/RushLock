@@ -1,0 +1,26 @@
+services:
+  - type: keyvalue
+    name: flashdrop-kv
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: flashdrop
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: EMBED_WORKERS
+        value: "true"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: flashdrop-kv
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+
