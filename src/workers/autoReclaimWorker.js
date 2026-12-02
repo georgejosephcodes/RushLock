@@ -50,17 +50,41 @@ async function reclaimExpired(redis) {
 }
 
 async function run() {
-  const redis = getRedisClient();
+  const redis  = getRedisClient();
+  let stopping = false;
+  let sleepResolve = null;
+  let sleepTimer   = null;
+
+  process.on('SIGTERM', () => {
+    console.log('[AutoReclaim] SIGTERM received — stopping...');
+    stopping = true;
+    if (sleepTimer) {
+      clearTimeout(sleepTimer);
+      sleepTimer = null;
+      if (sleepResolve) sleepResolve();
+    }
+  });
+
   console.log(`[AutoReclaim] Starting — polling every ${POLL_INTERVAL_MS / 1000}s`);
 
-  while (true) {
+  while (!stopping) {
     try {
       await reclaimExpired(redis);
     } catch (err) {
       console.error('[AutoReclaim] Poll error:', err.message);
     }
-    await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
+    if (stopping) break;
+    await new Promise((resolve) => {
+      sleepResolve = resolve;
+      sleepTimer   = setTimeout(() => {
+        sleepTimer = null;
+        resolve();
+      }, POLL_INTERVAL_MS);
+    });
   }
+
+  redis.disconnect();
+  process.exit(0);
 }
 
 run().catch((err) => {

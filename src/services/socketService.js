@@ -5,11 +5,16 @@
  * that bridges incoming order:events channel messages to WebSocket rooms.
  */
 
-const { Server }                  = require('socket.io');
-const { createAdapter }           = require('@socket.io/redis-adapter');
-const { getRedisClient }          = require('../config/redis');
+const { Server }                   = require('socket.io');
+const { createAdapter }            = require('@socket.io/redis-adapter');
+const { getRedisClient }           = require('../config/redis');
 const { verifyJwt, extractBearer } = require('../middleware/auth');
-const env                         = require('../config/env');
+const {
+  getMetricsHistory,
+  getMetricsWindow,
+  getLiveInventorySnapshot,
+}                                  = require('./metricsService');
+const env                          = require('../config/env');
 
 function initSocket(httpServer) {
   const pubClient = getRedisClient();
@@ -87,6 +92,34 @@ function initSocket(httpServer) {
     } catch (err) {
       console.error('[Socket] Failed to parse Pub/Sub message:', err.message);
     }
+  });
+
+  // Read-only live dashboard namespace: 60s history on connect + 500ms ticks while clients are connected
+  const dashNs = io.of('/dashboard');
+
+  dashNs.on('connection', (socket) => {
+    getMetricsHistory(60)
+      .then((history) => socket.emit('history', history))
+      .catch((err) => console.error('[Socket] Dashboard history error:', err.message));
+  });
+
+  const tickTimer = setInterval(async () => {
+    if (dashNs.sockets.size === 0) return;
+    try {
+      const [traffic, snapshot] = await Promise.all([
+        getMetricsWindow(3),
+        getLiveInventorySnapshot(),
+      ]);
+      dashNs.local.emit('tick', { ...traffic, ...snapshot, ts: Date.now() });
+    } catch (err) {
+      console.error('[Socket] Dashboard tick error:', err.message);
+    }
+  }, 500);
+  if (tickTimer.unref) tickTimer.unref();
+
+  httpServer.once('close', () => {
+    clearInterval(tickTimer);
+    subClient.disconnect();
   });
 
   console.log('[Socket] Socket.io initialised with Redis Adapter');

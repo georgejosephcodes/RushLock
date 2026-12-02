@@ -12,6 +12,7 @@
     "test": "jest --runInBand",
     "benchmark": "node benchmark/load-test.js",
     "verify": "node benchmark/verify-integrity.js",
+    "simulate": "node src/services/simulatorService.js",
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down -v"
   },

@@ -615,4 +615,125 @@ describe('RushLock Integration Tests', () => {
     expect(instances.has('app-1')).toBe(true);
     expect(instances.has('app-2')).toBe(true);
   });
+
+  test('12. Clean embedded-worker SIGTERM shutdown and distributed latency histogram metrics', async () => {
+    const { spawn } = require('child_process');
+
+    // 1. Clean EMBED_WORKERS=true SIGTERM shutdown
+    const child = spawn(process.execPath, ['src/server.js'], {
+      env: {
+        ...process.env,
+        PORT:          '0',
+        EMBED_WORKERS: 'true',
+        INSTANCE_ID:   'embed-shutdown-test',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { stdout += chunk.toString(); });
+
+    await waitForCondition(() => stdout.includes('Embedded 2 background worker(s)') && stdout.includes('listening on port'));
+    child.kill('SIGTERM');
+
+    const exitCode = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error(`Embedded shutdown timed out. Output:\n${stdout}`));
+      }, 8000);
+      child.once('exit', (code) => {
+        clearTimeout(t);
+        resolve(code);
+      });
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('Shutdown complete');
+
+    // 2. Distributed latency histograms flushed to metrics:<unix_sec>
+    const {
+      recordRequest,
+      flushMetrics,
+      getMetricsWindow,
+    } = require('../src/services/metricsService');
+
+    const sec = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < 6; i++) recordRequest(202, 8, sec);
+    for (let i = 0; i < 3; i++) recordRequest(409, 40, sec);
+    recordRequest(429, 80, sec);
+
+    await flushMetrics();
+
+    const hashKey = `metrics:${sec}`;
+    const ttl     = await redis.ttl(hashKey);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(120);
+
+    const summary = await getMetricsWindow(3);
+    expect(summary.totalReq).toBeGreaterThanOrEqual(10);
+    expect(summary.rps).toBeGreaterThan(0);
+    expect(summary.p50Ms).toBeGreaterThan(0);
+    expect(summary.p95Ms).toBeGreaterThanOrEqual(summary.p50Ms);
+    expect(summary.statuses['409']).toBeGreaterThanOrEqual(3);
+    expect(summary.statuses['429']).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(summary.instances).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('13. Socket.IO /dashboard emits history + tick and POST /api/simulate exercises real routes', async () => {
+    // 1. Verify /dashboard namespace emits history on connect and 500ms tick
+    const { initSocket }     = require('../src/services/socketService');
+    const { getRedisClient } = require('../src/config/redis');
+
+    const srv = http.createServer();
+    const io  = initSocket(srv);
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const port = srv.address().port;
+
+    try {
+      const hsRes = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling`);
+      const hsTxt = await hsRes.text();
+      const { sid } = JSON.parse(hsTxt.slice(1));
+
+      await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`, {
+        method: 'POST',
+        body:   '40/dashboard,',
+      });
+
+      const pollBody = await waitForCondition(async () => {
+        const r = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`);
+        const t = await r.text();
+        return t.includes('"history"') ? t : null;
+      }, 3000, 100);
+      expect(pollBody).toContain('42/dashboard,["history"');
+
+      const tickBody = await waitForCondition(async () => {
+        const r = await fetch(`http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling&sid=${sid}`);
+        const t = await r.text();
+        return t.includes('"tick"') ? t : null;
+      }, 3000, 100);
+      expect(tickBody).toContain('42/dashboard,["tick"');
+    } finally {
+      await new Promise(resolve => io.close(resolve));
+      getRedisClient().disconnect();
+    }
+
+    // 2. Verify POST /api/simulate fires normal buyers, spam bots (409/429), and payment failures (403/410)
+    const simHeaders = { 'content-type': 'application/json' };
+    if (process.env.ADMIN_TOKEN) simHeaders['x-admin-token'] = process.env.ADMIN_TOKEN;
+
+    const simRes = await fetch(`${BASE_URL}/api/simulate`, {
+      method:  'POST',
+      headers: simHeaders,
+      body:    JSON.stringify({ normalBuyers: 6, spamBots: 1, spamBurst: 14, paymentFailures: 4 }),
+    });
+    expect(simRes.status).toBe(200);
+    const sim = await simRes.json();
+
+    expect(sim.normal.reserved).toBe(6);
+    expect(sim.normal.confirmed).toBe(4);
+    expect(sim.spam.rateLimited429 + sim.spam.capped409).toBeGreaterThanOrEqual(13);
+    expect(sim.paymentFailures.forbidden403).toBeGreaterThanOrEqual(1);
+    expect(sim.paymentFailures.expired410).toBeGreaterThanOrEqual(1);
+  });
 });
