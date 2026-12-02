@@ -15,13 +15,23 @@ const envSchema = z.object({
   SYNC_INTERVAL_MS:   z.string().default('500').transform(Number),
 
   ADMIN_TOKEN:        z.string().min(1).optional(),
+  JWT_SECRET:         z.string().min(1).optional(),
 }).superRefine((data, ctx) => {
-  if (data.NODE_ENV === 'production' && !data.ADMIN_TOKEN) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['ADMIN_TOKEN'],
-      message: 'ADMIN_TOKEN is required when NODE_ENV=production',
-    });
+  if (data.NODE_ENV === 'production') {
+    if (!data.ADMIN_TOKEN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ADMIN_TOKEN'],
+        message: 'ADMIN_TOKEN is required when NODE_ENV=production',
+      });
+    }
+    if (!data.JWT_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET is required when NODE_ENV=production',
+      });
+    }
   }
 });
 

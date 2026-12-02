@@ -1,6 +1,6 @@
 # RushLock ⚡
 
-[![CI](https://github.com/georgejosephcodes/FlashDrop/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/FlashDrop/actions/workflows/ci.yml)
+[![CI](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml)
 
 **Live API Playground:** [flashdrop-fogw.onrender.com/docs](https://flashdrop-fogw.onrender.com/docs) *(Render free tier — allow ~15s cold wake on first load)*
 
@@ -141,8 +141,8 @@ sequenceDiagram
 
 ```bash
 # 1. Clone
-git clone https://github.com/georgejosephcodes/FlashDrop.git
-cd FlashDrop
+git clone https://github.com/georgejosephcodes/RushLock.git
+cd RushLock
 
 # 2. Configure
 cp .env.example .env
@@ -161,9 +161,10 @@ docker compose up --build
 ```bash
 # 1. Make sure docker compose is running (with RATE_LIMIT_PER_SECOND=10000 in .env)
 
-# 2. Seed a benchmark item (stock = 100)
+# 2. Seed a benchmark item (stock = 100; pass -H "x-admin-token: $ADMIN_TOKEN" if ADMIN_TOKEN is set)
 curl -s -X POST http://localhost:8080/api/items \
   -H "Content-Type: application/json" \
+  ${ADMIN_TOKEN:+-H "x-admin-token: $ADMIN_TOKEN"} \
   -d '{"title":"Benchmark Drop","priceCents":100,"totalStock":100,"saleStartAt":"2026-01-01T00:00:00Z"}' \
   | jq -r .id
 
@@ -181,9 +182,9 @@ ITEM_ID=<uuid> TOTAL_STOCK=100 npm run verify
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | `GET` | `/api/items` | None | List all items |
-| `POST` | `/api/items` | None | Create + seed item (admin) |
-| `POST` | `/api/orders/checkout` | `x-dev-user-id` (optional) | Atomic reserve — returns 202 or 409 |
-| `POST` | `/api/orders/:id/pay` | `x-dev-user-id` (optional) | Confirm payment, clear hold |
+| `POST` | `/api/items` | `x-admin-token` (required in prod) | Create + seed item (admin) |
+| `POST` | `/api/orders/checkout` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Atomic reserve (1/user cap) — returns 202 or 409 |
+| `POST` | `/api/orders/:id/pay` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Confirm payment, clear hold |
 | `GET` | `/api/metrics` | None | Live stock, holds, stream length |
 | `GET` | `/health` | None | Instance health check |
 

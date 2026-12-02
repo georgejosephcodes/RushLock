@@ -15,12 +15,24 @@ require('dotenv').config({ path: '.env.local', override: false });
 require('dotenv').config();
 
 const http           = require('http');
+const crypto         = require('crypto');
 const express        = require('express');
 const { v4: uuidv4 } = require('uuid');
 const Redis          = require('ioredis');
 const { Pool }       = require('pg');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:8080';
+
+function devAuthHeaders(userId) {
+  if (process.env.JWT_SECRET) {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const body   = Buffer.from(JSON.stringify({ sub: userId, iat: nowSec, exp: nowSec + 3600 })).toString('base64url');
+    const sig    = crypto.createHmac('sha256', process.env.JWT_SECRET).update(`${header}.${body}`).digest('base64url');
+    return { authorization: `Bearer ${header}.${body}.${sig}` };
+  }
+  return { 'x-dev-user-id': userId };
+}
 
 jest.setTimeout(25000);
 
@@ -52,7 +64,7 @@ async function checkoutRequest({ itemId, userId, idempotencyKey }) {
     headers: {
       'content-type':      'application/json',
       'x-idempotency-key': idempotencyKey,
-      'x-dev-user-id':     userId,
+      ...devAuthHeaders(userId),
     },
     body: JSON.stringify({ itemId }),
   });
@@ -63,7 +75,7 @@ async function checkoutRequest({ itemId, userId, idempotencyKey }) {
 async function payRequest({ orderId, userId }) {
   const res = await fetch(`${BASE_URL}/api/orders/${orderId}/pay`, {
     method:  'POST',
-    headers: { 'x-dev-user-id': userId },
+    headers: devAuthHeaders(userId),
   });
   const body = await res.json();
   return { status: res.status, body };
@@ -494,5 +506,65 @@ describe('RushLock Integration Tests', () => {
       process.env.NODE_ENV = prevEnv;
       await new Promise(resolve => server.close(resolve));
     }
+  });
+
+  test('10. Buyer JWT auth verifies Bearer tokens and per-user 1-item cap blocks repeat buyer with new idempotency key', async () => {
+    const prevSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'test-jwt-secret-key';
+
+    let requireAuth;
+    let signJwt;
+    jest.isolateModules(() => {
+      ({ requireAuth, signJwt } = require('../src/middleware/auth'));
+    });
+
+    const app = express();
+    app.get('/auth-test', requireAuth, (req, res) => res.status(200).json({ userId: req.userId }));
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/auth-test`;
+
+    try {
+      expect((await fetch(url)).status).toBe(401);
+      expect((await fetch(url, { headers: { authorization: 'Bearer bad.token.here' } })).status).toBe(401);
+
+      const expired = signJwt({ sub: 'buyer_1' }, 'test-jwt-secret-key', -10);
+      expect((await fetch(url, { headers: { authorization: `Bearer ${expired}` } })).status).toBe(401);
+
+      const valid    = signJwt({ sub: 'buyer_1' }, 'test-jwt-secret-key', 60);
+      const validRes = await fetch(url, { headers: { authorization: `Bearer ${valid}` } });
+      expect(validRes.status).toBe(200);
+      expect(await validRes.json()).toEqual({ userId: 'buyer_1' });
+    } finally {
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      await new Promise(resolve => server.close(resolve));
+    }
+
+    // Per-user 1-item cap enforcement
+    const item = await createTestItem({ totalStock: 2 });
+    const first = await checkoutRequest({
+      itemId:         item.id,
+      userId:         'capped_buyer',
+      idempotencyKey: uuidv4(),
+    });
+    expect(first.status).toBe(202);
+
+    const repeatWithNewKey = await checkoutRequest({
+      itemId:         item.id,
+      userId:         'capped_buyer',
+      idempotencyKey: uuidv4(),
+    });
+    expect(repeatWithNewKey.status).toBe(409);
+    expect(repeatWithNewKey.body.status).toBe('ALREADY_RESERVED');
+    expect(await redis.get(`item:${item.id}:stock`)).toBe('1');
+
+    const otherBuyer = await checkoutRequest({
+      itemId:         item.id,
+      userId:         'second_buyer',
+      idempotencyKey: uuidv4(),
+    });
+    expect(otherBuyer.status).toBe(202);
+    expect(await redis.get(`item:${item.id}:stock`)).toBe('0');
   });
 });

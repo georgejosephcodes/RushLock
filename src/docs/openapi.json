@@ -3,63 +3,128 @@
   "info": {
     "title": "RushLock API",
     "version": "1.0.0",
-    "description": "**High-concurrency flash sale & ticket booking engine** built to eliminate PostgreSQL row-lock bottlenecks under extreme burst traffic.\n\n**Source Code, Architecture Diagrams & Load Tests:** [github.com/georgejosephcodes/FlashDrop](https://github.com/georgejosephcodes/FlashDrop)\n\n### Why This Isn't CRUD\n1. **Atomic Redis Lua Ingest** — Stock checks, decrements, idempotency mapping, and `OrderReserved` stream appends execute in one atomic Lua transaction (`reserve_stock.lua`). Zero overselling.\n2. **Redis Streams + Consumer Groups** — Decouples fast HTTP ingest (`202 Accepted`) from async processing: `orderProcessors` creates 10-minute holds & pushes Socket.io events; `dbSyncers` batches PostgreSQL `ON CONFLICT` upserts (50 rows or 500ms).\n3. **Auto-Reclaim Worker** — Polls `holds:expiry` sorted set and atomically restores unpaid stock via `reclaim_hold.lua` (`XAUTOCLAIM` recovers crashed workers).\n4. **Two-Layer Idempotency** — `SET NX` pending lease with heartbeat renewal + durable Lua reservation mapping prevents duplicate orders on retries or crashes.\n\n### Benchmark (10,000 concurrent requests / 200 connections)\n- **Throughput:** 2,500 req/s · **p50:** 55 ms · **Oversold:** 0 · **5xx:** 0\n\n### 4-Step Live Demo\n1. `POST /api/items` — Create & seed a drop (keep `saleStartAt` in the past) → copy `id`.\n2. `POST /api/orders/checkout` — Pass any `X-Idempotency-Key` + `itemId` → `202 RESERVED` (`orderId`). Repeat with the same key to verify idempotent replay.\n3. `POST /api/orders/{id}/pay` — Pass `orderId` → `200 CONFIRMED` (or change `x-dev-user-id` to test `403 Forbidden` ownership enforcement).\n4. `GET /api/metrics` — Inspect live Redis stock, `pendingHolds`, Postgres `dbOrders`, and stream length."
+    "description": "**High-concurrency flash sale & ticket booking engine** built to eliminate PostgreSQL row-lock bottlenecks under extreme burst traffic.\n\n**Source Code, Architecture Diagrams & Load Tests:** [github.com/georgejosephcodes/RushLock](https://github.com/georgejosephcodes/RushLock)\n\n### Why This Isn't CRUD\n1. **Atomic Redis Lua Ingest** — Stock checks, decrements, idempotency mapping, and `OrderReserved` stream appends execute in one atomic Lua transaction (`reserve_stock.lua`). Zero overselling.\n2. **Redis Streams + Consumer Groups** — Decouples fast HTTP ingest (`202 Accepted`) from async processing: `orderProcessors` creates 10-minute holds & pushes Socket.io events; `dbSyncers` batches PostgreSQL `ON CONFLICT` upserts (50 rows or 500ms).\n3. **Auto-Reclaim Worker** — Polls `holds:expiry` sorted set and atomically restores unpaid stock via `reclaim_hold.lua` (`XAUTOCLAIM` recovers crashed workers).\n4. **Two-Layer Idempotency** — `SET NX` pending lease with heartbeat renewal + durable Lua reservation mapping prevents duplicate orders on retries or crashes.\n\n### Benchmark (10,000 concurrent requests / 200 connections)\n- **Throughput:** 2,500 req/s · **p50:** 55 ms · **Oversold:** 0 · **5xx:** 0\n\n### 4-Step Live Demo\n1. `POST /api/items` — Create & seed a drop (keep `saleStartAt` in the past) → copy `id`.\n2. `POST /api/orders/checkout` — Pass any `X-Idempotency-Key` + `itemId` → `202 RESERVED` (`orderId`). Repeat with the same key to verify idempotent replay.\n3. `POST /api/orders/{id}/pay` — Pass `orderId` → `200 CONFIRMED` (or change `x-dev-user-id` to test `403 Forbidden` ownership enforcement).\n4. `GET /api/metrics` — Inspect live Redis stock, `pendingHolds`, Postgres `dbOrders`, and stream length."
   },
   "externalDocs": {
     "description": "GitHub Repository",
-    "url": "https://github.com/georgejosephcodes/FlashDrop"
+    "url": "https://github.com/georgejosephcodes/RushLock"
   },
   "servers": [
-    { "url": "/", "description": "Current host" },
-    { "url": "http://localhost:8080", "description": "Local (Docker Compose)" },
-    { "url": "http://localhost:3000", "description": "Local (direct)" }
+    {
+      "url": "/",
+      "description": "Current host"
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Local (Docker Compose)"
+    },
+    {
+      "url": "http://localhost:3000",
+      "description": "Local (direct)"
+    }
   ],
   "components": {
     "schemas": {
       "Item": {
         "type": "object",
         "properties": {
-          "id":              { "type": "string", "format": "uuid" },
-          "title":           { "type": "string" },
-          "description":     { "type": "string" },
-          "price_cents":     { "type": "integer" },
-          "total_stock":     { "type": "integer" },
-          "available_stock": { "type": "integer" },
-          "sale_start_at":   { "type": "string", "format": "date-time" },
-          "created_at":      { "type": "string", "format": "date-time" }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "price_cents": {
+            "type": "integer"
+          },
+          "total_stock": {
+            "type": "integer"
+          },
+          "available_stock": {
+            "type": "integer"
+          },
+          "sale_start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "OrderReservedResponse": {
         "type": "object",
         "properties": {
-          "status":       { "type": "string", "example": "RESERVED" },
-          "orderId":      { "type": "string", "format": "uuid" },
-          "holdExpiresAt":{ "type": "string", "format": "date-time" },
-          "message":      { "type": "string" }
+          "status": {
+            "type": "string",
+            "example": "RESERVED"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "holdExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message": {
+            "type": "string"
+          }
         }
       },
       "SoldOutResponse": {
         "type": "object",
         "properties": {
-          "status":  { "type": "string", "example": "SOLD_OUT" },
-          "message": { "type": "string" }
+          "status": {
+            "type": "string",
+            "example": "SOLD_OUT"
+          },
+          "message": {
+            "type": "string"
+          }
         }
       },
       "ConfirmedResponse": {
         "type": "object",
         "properties": {
-          "status":      { "type": "string", "example": "CONFIRMED" },
-          "orderId":     { "type": "string", "format": "uuid" },
-          "confirmedAt": { "type": "string", "format": "date-time" }
+          "status": {
+            "type": "string",
+            "example": "CONFIRMED"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "MetricsResponse": {
         "type": "object",
         "properties": {
-          "redisStock":    { "type": "object", "description": "Live stock per itemId from Redis" },
-          "pendingHolds":  { "type": "integer", "description": "Active reservations awaiting payment" },
-          "dbOrderCount":  { "type": "integer", "description": "Total orders persisted in PostgreSQL" },
-          "streamLength":  { "type": "integer", "description": "Current orders:stream entry count" }
+          "redisStock": {
+            "type": "object",
+            "description": "Live stock per itemId from Redis"
+          },
+          "pendingHolds": {
+            "type": "integer",
+            "description": "Active reservations awaiting payment"
+          },
+          "dbOrderCount": {
+            "type": "integer",
+            "description": "Total orders persisted in PostgreSQL"
+          },
+          "streamLength": {
+            "type": "integer",
+            "description": "Current orders:stream entry count"
+          }
         }
       }
     }
@@ -67,7 +132,9 @@
   "paths": {
     "/api/items": {
       "get": {
-        "tags": ["Items"],
+        "tags": [
+          "Items"
+        ],
         "summary": "List all items",
         "description": "Returns all items from PostgreSQL. Live Redis stock is managed separately.",
         "security": [],
@@ -76,30 +143,69 @@
             "description": "Array of items",
             "content": {
               "application/json": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Item" } }
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Item"
+                  }
+                }
               }
             }
           }
         }
       },
       "post": {
-        "tags": ["Items"],
+        "tags": [
+          "Items"
+        ],
         "summary": "Create & seed an item (admin)",
-        "description": "Inserts the item into PostgreSQL and seeds `item:{id}:stock` in Redis. Both happen atomically in the handler.",
+        "description": "Inserts the item into PostgreSQL and seeds `item:{id}:stock` in Redis. Requires `x-admin-token` when `ADMIN_TOKEN` is configured (mandatory in production).",
         "security": [],
+        "parameters": [
+          {
+            "name": "x-admin-token",
+            "in": "header",
+            "required": false,
+            "description": "Admin token matching `ADMIN_TOKEN` (required when configured / in production).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["title", "priceCents", "totalStock", "saleStartAt"],
+                "required": [
+                  "title",
+                  "priceCents",
+                  "totalStock",
+                  "saleStartAt"
+                ],
                 "properties": {
-                  "title":       { "type": "string", "example": "Nike Air Jordan 1 Retro High OG" },
-                  "description": { "type": "string", "example": "Limited edition sneaker drop" },
-                  "priceCents":  { "type": "integer", "example": 18000 },
-                  "totalStock":  { "type": "integer", "example": 100 },
-                  "saleStartAt": { "type": "string", "format": "date-time", "example": "2025-01-01T00:00:00Z" }
+                  "title": {
+                    "type": "string",
+                    "example": "Nike Air Jordan 1 Retro High OG"
+                  },
+                  "description": {
+                    "type": "string",
+                    "example": "Limited edition sneaker drop"
+                  },
+                  "priceCents": {
+                    "type": "integer",
+                    "example": 18000
+                  },
+                  "totalStock": {
+                    "type": "integer",
+                    "example": 100
+                  },
+                  "saleStartAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "example": "2025-01-01T00:00:00Z"
+                  }
                 }
               }
             }
@@ -108,30 +214,65 @@
         "responses": {
           "201": {
             "description": "Item created and Redis stock seeded",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
           },
-          "400": { "description": "Validation error" }
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing x-admin-token header"
+          },
+          "401": {
+            "description": "Missing or invalid Bearer JWT"
+          },
+          "403": {
+            "description": "Invalid admin token"
+          }
         }
       }
     },
     "/api/orders/checkout": {
       "post": {
-        "tags": ["Orders"],
+        "tags": [
+          "Orders"
+        ],
         "summary": "Reserve stock — flash sale checkout",
-        "description": "Atomically checks and decrements stock via Redis Lua script. Returns 202 immediately and processes asynchronously via Redis Streams. Requires `X-Idempotency-Key` header to prevent duplicate clicks.",
+        "description": "Atomically checks per-user cap (1 per item), decrements stock, and creates the Redis hold in one Lua transaction. Requires `X-Idempotency-Key` and `Authorization: Bearer <jwt>` (or `x-dev-user-id` when `JWT_SECRET` is unset in dev).",
         "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "Bearer <jwt>"
+            },
+            "description": "HS256 Bearer JWT (`sub` claim = userId). Required in production or when `JWT_SECRET` is set."
+          },
           {
             "name": "X-Idempotency-Key",
             "in": "header",
             "required": true,
-            "schema": { "type": "string", "format": "uuid" },
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
             "description": "Client-generated key (max 128 chars). Duplicate requests with the same key return the cached response without decrementing stock."
           },
           {
             "name": "x-dev-user-id",
             "in": "header",
             "required": false,
-            "schema": { "type": "string", "example": "user_001" },
+            "schema": {
+              "type": "string",
+              "example": "user_001"
+            },
             "description": "Optional caller user ID (defaults to dev_user_001). Scopes idempotency keys and order ownership."
           }
         ],
@@ -141,9 +282,14 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["itemId"],
+                "required": [
+                  "itemId"
+                ],
                 "properties": {
-                  "itemId": { "type": "string", "format": "uuid" }
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
                 }
               }
             }
@@ -152,74 +298,157 @@
         "responses": {
           "202": {
             "description": "Stock reserved — complete payment within 10 minutes",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderReservedResponse" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReservedResponse"
+                }
+              }
+            }
           },
-          "400": { "description": "Missing idempotency key or invalid body" },
-          "403": { "description": "Sale has not started yet (NOT_STARTED)" },
-          "404": { "description": "Item not found" },
+          "400": {
+            "description": "Missing idempotency key or invalid body"
+          },
+          "401": {
+            "description": "Missing or invalid Bearer JWT"
+          },
+          "401": {
+            "description": "Missing or invalid Bearer JWT"
+          },
+          "403": {
+            "description": "Sale has not started yet (NOT_STARTED)"
+          },
+          "404": {
+            "description": "Item not found"
+          },
           "409": {
-            "description": "Sold out",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SoldOutResponse" } } }
+            "description": "Sold out or already reserved by this user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoldOutResponse"
+                }
+              }
+            }
           },
-          "429": { "description": "Rate limit exceeded (20 req/s per IP)" }
+          "429": {
+            "description": "Rate limit exceeded (20 req/s per IP)"
+          }
         }
       }
     },
     "/api/orders/{id}/pay": {
       "post": {
-        "tags": ["Orders"],
+        "tags": [
+          "Orders"
+        ],
         "summary": "Confirm payment — finalise reservation",
         "description": "Simulated payment confirmation. Clears the Redis hold and expiry entry, publishes OrderConfirmed to the stream, and pushes a WebSocket notification to the client.",
         "parameters": [
           {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "Bearer <jwt>"
+            },
+            "description": "HS256 Bearer JWT (`sub` claim = userId). Required in production or when `JWT_SECRET` is set."
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "string", "format": "uuid" },
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
             "description": "Order ID returned from the checkout endpoint"
           },
           {
             "name": "x-dev-user-id",
             "in": "header",
             "required": false,
-            "schema": { "type": "string", "example": "user_001" },
+            "schema": {
+              "type": "string",
+              "example": "user_001"
+            },
             "description": "Caller user ID (defaults to dev_user_001). Must match the user who reserved the order."
           }
         ],
         "responses": {
           "200": {
             "description": "Order confirmed",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmedResponse" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmedResponse"
+                }
+              }
+            }
           },
-          "403": { "description": "Forbidden — caller does not own this reservation" },
-          "410": { "description": "Reservation expired or already processed" }
+          "401": {
+            "description": "Missing or invalid Bearer JWT"
+          },
+          "403": {
+            "description": "Forbidden — caller does not own this reservation"
+          },
+          "410": {
+            "description": "Reservation expired or already processed"
+          }
         }
       }
     },
     "/api/metrics": {
       "get": {
-        "tags": ["Observability"],
+        "tags": [
+          "Observability"
+        ],
         "summary": "Live system metrics",
         "description": "Returns real-time snapshot: Redis stock levels, pending holds, persisted order count, and stream length.",
         "security": [],
         "responses": {
           "200": {
             "description": "Metrics snapshot",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MetricsResponse" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsResponse"
+                }
+              }
+            }
           }
         }
       }
     },
     "/health": {
       "get": {
-        "tags": ["Observability"],
+        "tags": [
+          "Observability"
+        ],
         "summary": "Health check",
         "security": [],
         "responses": {
-          "200": { "description": "Instance is up", "content": { "application/json": { "schema": { "type": "object", "properties": { "status": { "type": "string" }, "instance": { "type": "string" } } } } } }
+          "200": {
+            "description": "Instance is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
   }
 }
-

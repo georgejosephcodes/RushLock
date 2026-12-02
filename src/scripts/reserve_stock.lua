@@ -6,6 +6,7 @@
 -- KEYS[3] = reservation:idempotency:{userId}:{rawKey}
 -- KEYS[4] = hold:{orderId}
 -- KEYS[5] = holds:expiry
+-- KEYS[6] = item:{itemId}:buyers
 -- ARGV[1] = orderId
 -- ARGV[2] = userId
 -- ARGV[3] = itemId
@@ -15,12 +16,17 @@
 -- ARGV[7] = holdTtlSeconds
 -- Returns:
 --   { 2, existingOrderId }                 = EXISTING (idempotent replay)
+--   { 3 }                                  = ALREADY_RESERVED (per-user 1-item cap)
 --   { 0 }                                  = SOLD_OUT
 --   { 1, streamId, orderId, expireAtMs }   = SUCCESS
 
 local existingOrderId = redis.call('GET', KEYS[3])
 if existingOrderId then
   return { 2, existingOrderId }
+end
+
+if redis.call('SISMEMBER', KEYS[6], ARGV[2]) == 1 then
+  return { 3 }
 end
 
 local stock = tonumber(redis.call('GET', KEYS[1]))
@@ -30,6 +36,7 @@ if not stock or stock <= 0 then
 end
 
 redis.call('DECR', KEYS[1])
+redis.call('SADD', KEYS[6], ARGV[2])
 
 local t         = redis.call('TIME')
 local nowMs     = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)

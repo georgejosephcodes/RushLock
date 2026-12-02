@@ -68,12 +68,13 @@ async function reserveStock({
 }) {
   const res = await evalScript(
     'reserve_stock.lua',
-    5,
+    6,
     `item:${itemId}:stock`,
     STREAM_KEY,
     reservationKey,
     `hold:${orderId}`,
     'holds:expiry',
+    `item:${itemId}:buyers`,
     orderId,
     userId,
     itemId,
@@ -85,6 +86,9 @@ async function reserveStock({
 
   if (res[0] === 2) {
     return { status: 'EXISTING', orderId: res[1] };
+  }
+  if (res[0] === 3) {
+    return { status: 'ALREADY_RESERVED' };
   }
   if (res[0] === 1) {
     return { status: 'SUCCESS', streamId: res[1], orderId: res[2], expireAt: Number(res[3]) };

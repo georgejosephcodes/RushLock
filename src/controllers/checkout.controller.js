@@ -75,6 +75,13 @@ async function checkout(req, res) {
       mappingTtlSeconds: COMPLETED_TTL_SEC,
     });
 
+    if (result.status === 'ALREADY_RESERVED') {
+      return res.status(409).json({
+        status:  'ALREADY_RESERVED',
+        message: 'You have already reserved this item.',
+      });
+    }
+
     if (result.status === 'SOLD_OUT') {
       return res.status(409).json({
         status:  'SOLD_OUT',

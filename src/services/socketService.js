@@ -5,9 +5,11 @@
  * that bridges incoming order:events channel messages to WebSocket rooms.
  */
 
-const { Server }         = require('socket.io');
-const { createAdapter }  = require('@socket.io/redis-adapter');
-const { getRedisClient } = require('../config/redis');
+const { Server }                  = require('socket.io');
+const { createAdapter }           = require('@socket.io/redis-adapter');
+const { getRedisClient }          = require('../config/redis');
+const { verifyJwt, extractBearer } = require('../middleware/auth');
+const env                         = require('../config/env');
 
 function initSocket(httpServer) {
   const pubClient = getRedisClient();
@@ -21,9 +23,27 @@ function initSocket(httpServer) {
   io.adapter(createAdapter(pubClient, subClient));
 
   io.use((socket, next) => {
-    const devId = socket.handshake.auth?.userId || socket.handshake.headers['x-dev-user-id'];
-    socket.userId = typeof devId === 'string' && devId ? devId : null;
-    next();
+    const token =
+      (typeof socket.handshake.auth?.token === 'string' && socket.handshake.auth.token) ||
+      extractBearer(socket.handshake.headers?.authorization);
+
+    if (token) {
+      const payload = verifyJwt(token, env.JWT_SECRET);
+      const sub     = payload?.sub || payload?.userId;
+      if (!sub || typeof sub !== 'string') {
+        return next(new Error('Unauthorized'));
+      }
+      socket.userId = sub.slice(0, 64);
+      return next();
+    }
+
+    if (!env.JWT_SECRET && env.NODE_ENV !== 'production') {
+      const devId = socket.handshake.auth?.userId || socket.handshake.headers['x-dev-user-id'];
+      socket.userId = typeof devId === 'string' && devId ? devId.slice(0, 64) : null;
+      return next();
+    }
+
+    return next(new Error('Unauthorized'));
   });
 
   io.on('connection', (socket) => {
