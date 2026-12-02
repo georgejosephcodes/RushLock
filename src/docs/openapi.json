@@ -3,7 +3,11 @@
   "info": {
     "title": "FlashDrop API",
     "version": "1.0.0",
-    "description": "High-concurrency flash sale & ticket booking engine. Atomic Redis Lua reservations, Redis Streams, Write-Behind PostgreSQL sync, and real-time WebSocket push."
+    "description": "**High-concurrency flash sale & ticket booking engine** built to eliminate PostgreSQL row-lock bottlenecks under extreme burst traffic.\n\n**Source Code, Architecture Diagrams & Load Tests:** [github.com/georgejosephcodes/FlashDrop](https://github.com/georgejosephcodes/FlashDrop)\n\n### Why This Isn't CRUD\n1. **Atomic Redis Lua Ingest** — Stock checks, decrements, idempotency mapping, and `OrderReserved` stream appends execute in one atomic Lua transaction (`reserve_stock.lua`). Zero overselling.\n2. **Redis Streams + Consumer Groups** — Decouples fast HTTP ingest (`202 Accepted`) from async processing: `orderProcessors` creates 10-minute holds & pushes Socket.io events; `dbSyncers` batches PostgreSQL `ON CONFLICT` upserts (50 rows or 500ms).\n3. **Auto-Reclaim Worker** — Polls `holds:expiry` sorted set and atomically restores unpaid stock via `reclaim_hold.lua` (`XAUTOCLAIM` recovers crashed workers).\n4. **Two-Layer Idempotency** — `SET NX` pending lease with heartbeat renewal + durable Lua reservation mapping prevents duplicate orders on retries or crashes.\n\n### Benchmark (10,000 concurrent requests / 200 connections)\n- **Throughput:** 2,500 req/s · **p50:** 55 ms · **Oversold:** 0 · **5xx:** 0\n\n### 4-Step Live Demo\n1. `POST /api/items` — Create & seed a drop (keep `saleStartAt` in the past) → copy `id`.\n2. `POST /api/orders/checkout` — Pass any `X-Idempotency-Key` + `itemId` → `202 RESERVED` (`orderId`). Repeat with the same key to verify idempotent replay.\n3. `POST /api/orders/{id}/pay` — Pass `orderId` → `200 CONFIRMED` (or change `x-dev-user-id` to test `403 Forbidden` ownership enforcement).\n4. `GET /api/metrics` — Inspect live Redis stock, `pendingHolds`, Postgres `dbOrders`, and stream length."
+  },
+  "externalDocs": {
+    "description": "GitHub Repository",
+    "url": "https://github.com/georgejosephcodes/FlashDrop"
   },
   "servers": [
     { "url": "/", "description": "Current host" },
@@ -95,7 +99,7 @@
                   "description": { "type": "string", "example": "Limited edition sneaker drop" },
                   "priceCents":  { "type": "integer", "example": 18000 },
                   "totalStock":  { "type": "integer", "example": 100 },
-                  "saleStartAt": { "type": "string", "format": "date-time", "example": "2026-11-25T12:00:00Z" }
+                  "saleStartAt": { "type": "string", "format": "date-time", "example": "2025-01-01T00:00:00Z" }
                 }
               }
             }
@@ -121,7 +125,14 @@
             "in": "header",
             "required": true,
             "schema": { "type": "string", "format": "uuid" },
-            "description": "Client-generated UUID. Duplicate requests with the same key return the cached response."
+            "description": "Client-generated key (max 128 chars). Duplicate requests with the same key return the cached response without decrementing stock."
+          },
+          {
+            "name": "x-dev-user-id",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "example": "user_001" },
+            "description": "Optional caller user ID (defaults to dev_user_001). Scopes idempotency keys and order ownership."
           }
         ],
         "requestBody": {
@@ -144,6 +155,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderReservedResponse" } } }
           },
           "400": { "description": "Missing idempotency key or invalid body" },
+          "403": { "description": "Sale has not started yet (NOT_STARTED)" },
           "404": { "description": "Item not found" },
           "409": {
             "description": "Sold out",
@@ -165,6 +177,13 @@
             "required": true,
             "schema": { "type": "string", "format": "uuid" },
             "description": "Order ID returned from the checkout endpoint"
+          },
+          {
+            "name": "x-dev-user-id",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "example": "user_001" },
+            "description": "Caller user ID (defaults to dev_user_001). Must match the user who reserved the order."
           }
         ],
         "responses": {
@@ -172,6 +191,7 @@
             "description": "Order confirmed",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmedResponse" } } }
           },
+          "403": { "description": "Forbidden — caller does not own this reservation" },
           "410": { "description": "Reservation expired or already processed" }
         }
       }
