@@ -1,7 +1,7 @@
 /**
- * tests/flashdrop.test.js
+ * tests/rushlock.test.js
  *
- * Integration tests covering FlashDrop's concurrency, atomic Lua transitions,
+ * Integration tests covering RushLock's concurrency, atomic Lua transitions,
  * idempotency edge cases (>30s slow request, crash expiry, user scoping),
  * authorization, payment-vs-expiry atomicity, and XAUTOCLAIM DB recovery.
  *
@@ -94,7 +94,7 @@ afterAll(async () => {
   getRedisClient().disconnect();
 });
 
-describe('FlashDrop Integration Tests', () => {
+describe('RushLock Integration Tests', () => {
   test('1. Last-item race: 20 concurrent requests for stock=1 → exactly 1 RESERVED, 19 SOLD_OUT', async () => {
     const item = await createTestItem({ totalStock: 1 });
 

@@ -1,4 +1,4 @@
-name: FlashDrop CI
+name: RushLock CI
 
 on:
   push:

@@ -33,7 +33,7 @@ async function verify() {
   const pool  = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
   const redis = new Redis(process.env.REDIS_URL);
 
-  console.log('\n🔍  FlashDrop Integrity Check');
+  console.log('\n🔍  RushLock Integrity Check');
   console.log(`    Item ID     : ${ITEM_ID}`);
   console.log(`    Total Stock : ${TOTAL_STOCK}\n`);
 

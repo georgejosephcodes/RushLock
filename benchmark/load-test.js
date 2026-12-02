@@ -26,7 +26,7 @@ if (ITEM_ID === 'REPLACE_WITH_ITEM_ID') {
   process.exit(1);
 }
 
-console.log(`\n🚀  FlashDrop Load Test`);
+console.log(`\n🚀  RushLock Load Test`);
 console.log(`    Target     : ${BASE_URL}`);
 console.log(`    Item       : ${ITEM_ID}`);
 console.log(`    Requests   : ${AMOUNT}`);

@@ -2,7 +2,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: flashdrop-redis
+    container_name: rushlock-redis
     command: redis-server --appendonly yes
     ports:
       - "6380:6379"
@@ -17,7 +17,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
-    container_name: flashdrop-postgres
+    container_name: rushlock-postgres
     environment:
       POSTGRES_USER: flashdrop
       POSTGRES_PASSWORD: flashdrop
@@ -36,7 +36,7 @@ services:
 
   app:
     build: .
-    container_name: flashdrop-app
+    container_name: rushlock-app
     env_file: .env
     ports:
       - "8080:3000"
@@ -52,7 +52,7 @@ services:
 
   worker:
     build: .
-    container_name: flashdrop-worker
+    container_name: rushlock-worker
     command: node src/workers/orderProcessorWorker.js
     env_file: .env
     depends_on:
@@ -64,7 +64,7 @@ services:
 
   db-sync-worker:
     build: .
-    container_name: flashdrop-db-sync-worker
+    container_name: rushlock-db-sync-worker
     command: node src/workers/dbSyncWorker.js
     env_file: .env
     depends_on:
@@ -76,7 +76,7 @@ services:
 
   reclaim-worker:
     build: .
-    container_name: flashdrop-reclaim-worker
+    container_name: rushlock-reclaim-worker
     command: node src/workers/autoReclaimWorker.js
     env_file: .env
     depends_on:

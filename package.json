@@ -1,5 +1,5 @@
 {
-  "name": "flashdrop",
+  "name": "rushlock",
   "version": "1.0.0",
   "description": "High-concurrency flash sale & ticket booking engine — Redis Streams + Write-Behind + WebSockets",
   "main": "src/server.js",

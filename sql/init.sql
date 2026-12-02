@@ -1,5 +1,5 @@
 -- ─────────────────────────────────────────────────────────────────────────
--- FlashDrop — PostgreSQL Schema
+-- RushLock — PostgreSQL Schema
 -- Run automatically on first `docker compose up postgres`
 -- ─────────────────────────────────────────────────────────────────────────
 

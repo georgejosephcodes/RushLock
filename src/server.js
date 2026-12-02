@@ -1,5 +1,5 @@
 /**
- * server.js — FlashDrop entry point
+ * server.js — RushLock entry point
  *
  * Startup sequence:
  *   1. Validate env (Zod — exits on bad config)
@@ -72,7 +72,7 @@ function startEmbeddedWorkers() {
   for (const file of workerFiles) {
     workers.push(fork(path.join(__dirname, file)));
   }
-  console.log(`[FlashDrop] Embedded ${workers.length} background worker(s)`);
+  console.log(`[RushLock] Embedded ${workers.length} background worker(s)`);
 }
 
 // ── Startup ───────────────────────────────────────────────────────────────────
@@ -99,23 +99,23 @@ async function start() {
 
   // 5. Start listening
   server.listen(env.PORT, () => {
-    console.log(`[FlashDrop] ✅  Instance "${env.INSTANCE_ID}" listening on port ${env.PORT}`);
-    console.log(`[FlashDrop] 📖  API docs → http://localhost:${env.PORT}/docs`);
+    console.log(`[RushLock] ✅  Instance "${env.INSTANCE_ID}" listening on port ${env.PORT}`);
+    console.log(`[RushLock] 📖  API docs → http://localhost:${env.PORT}/docs`);
   });
 }
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
 process.on('SIGTERM', () => {
-  console.log('[FlashDrop] SIGTERM — closing HTTP server...');
+  console.log('[RushLock] SIGTERM — closing HTTP server...');
   for (const w of workers) w.kill('SIGTERM');
   server.close(() => {
-    console.log('[FlashDrop] HTTP server closed');
+    console.log('[RushLock] HTTP server closed');
     process.exit(0);
   });
 });
 
 start().catch((err) => {
-  console.error('[FlashDrop] Startup failed:', err);
+  console.error('[RushLock] Startup failed:', err);
   process.exit(1);
 });
 

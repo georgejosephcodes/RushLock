@@ -1,4 +1,4 @@
-# FlashDrop ⚡
+# RushLock ⚡
 
 [![CI](https://github.com/georgejosephcodes/FlashDrop/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/FlashDrop/actions/workflows/ci.yml)
 
@@ -6,7 +6,7 @@
 
 > High-concurrency flash sale & ticket booking engine — built to handle the exact problem Ticketmaster, BookMyShow, and Nike SNKRS face: **10,000+ users attempting to buy 100 items at the exact same second.**
 
-FlashDrop eliminates database row-locking bottlenecks by decoupling the ingest layer, using **Redis atomic Lua scripts** for sub-millisecond stock reservation, **Redis Streams** as an ordered event sequencer, and persisting data asynchronously via a **Write-Behind buffering pipeline** with real-time **WebSocket push notifications**.
+RushLock eliminates database row-locking bottlenecks by decoupling the ingest layer, using **Redis atomic Lua scripts** for sub-millisecond stock reservation, **Redis Streams** as an ordered event sequencer, and persisting data asynchronously via a **Write-Behind buffering pipeline** with real-time **WebSocket push notifications**.
 
 ---
 
@@ -97,7 +97,7 @@ sequenceDiagram
 |---|---|---|---|
 | Traditional SQL (`SELECT FOR UPDATE`) | ❌ Row lock contention | ❌ Crashes | ✅ Consistent |
 | Redis atomic only (sync DB write) | ✅ Fixed | ❌ Still crashes | ❌ Ghost items |
-| **FlashDrop (Redis Lua + Streams + Write-Behind)** | ✅ Fixed | ✅ < 10 connections | ✅ Stream PEL replay |
+| **RushLock (Redis Lua + Streams + Write-Behind)** | ✅ Fixed | ✅ < 10 connections | ✅ Stream PEL replay |
 
 ---
 
