@@ -43,7 +43,7 @@ const instance = autocannon({
     'x-idempotency-key': '[<id>]',
     'x-dev-user-id':     'user_[<id>]',
   },
-  body: JSON.stringify({ itemId: ITEM_ID, amountCents: 18000 }),
+  body: JSON.stringify({ itemId: ITEM_ID }),
 }, (err, result) => {
   if (err) {
     console.error('Benchmark error:', err);

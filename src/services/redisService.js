@@ -123,6 +123,11 @@ async function reclaimHold(orderId) {
   return { status, userId, itemId, streamId };
 }
 
+async function setItemMeta(itemId, meta) {
+  const redis = getRedisClient();
+  await redis.set(`item:${itemId}:meta`, JSON.stringify(meta));
+}
+
 /**
  * Seed stock (and optional cached metadata) for a new item into Redis.
  */
@@ -130,7 +135,7 @@ async function seedItemStock(itemId, stock, meta = null) {
   const redis = getRedisClient();
   await redis.set(`item:${itemId}:stock`, stock);
   if (meta) {
-    await redis.set(`item:${itemId}:meta`, JSON.stringify(meta));
+    await setItemMeta(itemId, meta);
   }
   console.log(`[Redis] Seeded item:${itemId}:stock = ${stock}`);
 }
@@ -150,5 +155,6 @@ module.exports = {
   claimHold,
   reclaimHold,
   seedItemStock,
+  setItemMeta,
   getItemMeta,
 };

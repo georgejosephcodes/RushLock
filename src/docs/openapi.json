@@ -130,10 +130,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["itemId", "amountCents"],
+                "required": ["itemId"],
                 "properties": {
-                  "itemId":      { "type": "string", "format": "uuid" },
-                  "amountCents": { "type": "integer", "example": 18000 }
+                  "itemId": { "type": "string", "format": "uuid" }
                 }
               }
             }
@@ -145,6 +144,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderReservedResponse" } } }
           },
           "400": { "description": "Missing idempotency key or invalid body" },
+          "404": { "description": "Item not found" },
           "409": {
             "description": "Sold out",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SoldOutResponse" } } }

@@ -1,17 +1,18 @@
 const crypto        = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { z }          = require('zod');
+const { query }                 = require('../config/db');
 const { getUserId }           = require('../middleware/auth');
 const { COMPLETED_TTL_SEC }   = require('../middleware/idempotency');
 const {
   reserveStock,
   getItemMeta,
+  setItemMeta,
 }                             = require('../services/redisService');
 const env            = require('../config/env');
 
 const checkoutSchema = z.object({
-  itemId:      z.string().uuid('itemId must be a valid UUID'),
-  amountCents: z.number().int().positive('amountCents must be a positive integer'),
+  itemId: z.string().uuid('itemId must be a valid UUID'),
 });
 
 /**
@@ -41,22 +42,33 @@ async function checkout(req, res) {
     const reservationKey    = `reservation:idempotency:${scopedKey}`;
     const orderId           = uuidv4();
 
-    // Check item sale window & authoritative price if cached in Redis
-    const meta = await getItemMeta(itemId);
-    if (meta && meta.saleStartAt && Date.now() < Date.parse(meta.saleStartAt)) {
+    // Read authoritative price & sale window from Redis cache (fallback to Postgres on cache miss)
+    let meta = await getItemMeta(itemId);
+    if (!meta) {
+      const { rows } = await query(
+        'SELECT price_cents, sale_start_at FROM items WHERE id = $1',
+        [itemId]
+      );
+      if (rows.length === 0) {
+        return res.status(404).json({ error: 'Item not found' });
+      }
+      meta = { priceCents: rows[0].price_cents, saleStartAt: rows[0].sale_start_at };
+      await setItemMeta(itemId, meta);
+    }
+
+    if (meta.saleStartAt && Date.now() < Date.parse(meta.saleStartAt)) {
       return res.status(403).json({
         status:  'NOT_STARTED',
         message: 'Sale has not started yet.',
       });
     }
-    const effectiveAmountCents = meta ? meta.priceCents : parsed.data.amountCents;
 
     // Atomic lookup/DECR/XADD/SET mapping in a single Lua transaction
     const result = await reserveStock({
       orderId,
       userId,
       itemId,
-      amountCents: effectiveAmountCents,
+      amountCents: meta.priceCents,
       idempotencyKey,
       reservationKey,
       mappingTtlSeconds: COMPLETED_TTL_SEC,

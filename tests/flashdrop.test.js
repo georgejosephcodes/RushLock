@@ -42,7 +42,7 @@ async function createTestItem({ totalStock = 10, priceCents = 500, saleStartAt =
   return res.json();
 }
 
-async function checkoutRequest({ itemId, userId, idempotencyKey, amountCents = 500 }) {
+async function checkoutRequest({ itemId, userId, idempotencyKey }) {
   const res = await fetch(`${BASE_URL}/api/orders/checkout`, {
     method:  'POST',
     headers: {
@@ -50,7 +50,7 @@ async function checkoutRequest({ itemId, userId, idempotencyKey, amountCents = 5
       'x-idempotency-key': idempotencyKey,
       'x-dev-user-id':     userId,
     },
-    body: JSON.stringify({ itemId, amountCents }),
+    body: JSON.stringify({ itemId }),
   });
   const body = await res.json();
   return { status: res.status, body };
@@ -157,7 +157,6 @@ describe('FlashDrop Integration Tests', () => {
       itemId:         item.id,
       userId:         'owner_user',
       idempotencyKey: uuidv4(),
-      amountCents:    1, // overridden by server-cached item.priceCents=1200
     });
     expect(res.status).toBe(202);
     const { orderId } = res.body;
