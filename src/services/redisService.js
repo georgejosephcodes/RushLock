@@ -46,6 +46,7 @@ async function loadLuaScript() {
   await loadScript('reserve_stock.lua');
   await loadScript('claim_hold.lua');
   await loadScript('reclaim_hold.lua');
+  await loadScript('token_bucket.lua');
   return _shas['reserve_stock.lua'];
 }
 
@@ -129,6 +130,20 @@ async function reclaimHold(orderId) {
   return { status, userId, itemId, streamId };
 }
 
+async function consumeTokenBucket(key, capacity, perSecond) {
+  const ttlSeconds = Math.max(60, Math.ceil(capacity / perSecond) + 60);
+  const [allowed, retryAfter] = await evalScript(
+    'token_bucket.lua',
+    1,
+    key,
+    String(capacity),
+    String(perSecond),
+    '1',
+    String(ttlSeconds)
+  );
+  return { allowed: allowed === 1, retryAfter: Number(retryAfter) || 0 };
+}
+
 async function setItemMeta(itemId, meta) {
   const redis = getRedisClient();
   await redis.set(`item:${itemId}:meta`, JSON.stringify(meta));
@@ -161,6 +176,7 @@ module.exports = {
   reserveStock,
   claimHold,
   reclaimHold,
+  consumeTokenBucket,
   seedItemStock,
   setItemMeta,
   getItemMeta,

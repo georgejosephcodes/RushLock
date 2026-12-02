@@ -567,4 +567,52 @@ describe('RushLock Integration Tests', () => {
     expect(otherBuyer.status).toBe(202);
     expect(await redis.get(`item:${item.id}:stock`)).toBe('0');
   });
+
+  test('11. Token-bucket rate limiter sets Retry-After on 429 and Nginx balances across app replicas', async () => {
+    const prevIpRate   = process.env.RATE_LIMIT_PER_SECOND;
+    const prevUserRate = process.env.USER_RATE_LIMIT_PER_SECOND;
+    process.env.RATE_LIMIT_PER_SECOND      = '100';
+    process.env.USER_RATE_LIMIT_PER_SECOND = '2';
+
+    let rateLimiter;
+    let getRedisClient;
+    jest.isolateModules(() => {
+      ({ rateLimiter }    = require('../src/middleware/rateLimiter'));
+      ({ getRedisClient } = require('../src/config/redis'));
+    });
+
+    const app = express();
+    app.set('trust proxy', 1);
+    app.post('/limited', rateLimiter, (_req, res) => res.status(200).json({ ok: true }));
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url  = `http://127.0.0.1:${server.address().port}/limited`;
+    const user = `bucket_user_${uuidv4().slice(0, 8)}`;
+
+    try {
+      const r1 = await fetch(url, { method: 'POST', headers: { 'x-dev-user-id': user } });
+      const r2 = await fetch(url, { method: 'POST', headers: { 'x-dev-user-id': user } });
+      const r3 = await fetch(url, { method: 'POST', headers: { 'x-dev-user-id': user } });
+
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(r3.status).toBe(429);
+      expect(Number(r3.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    } finally {
+      if (prevIpRate === undefined) delete process.env.RATE_LIMIT_PER_SECOND;
+      else process.env.RATE_LIMIT_PER_SECOND = prevIpRate;
+      if (prevUserRate === undefined) delete process.env.USER_RATE_LIMIT_PER_SECOND;
+      else process.env.USER_RATE_LIMIT_PER_SECOND = prevUserRate;
+      await new Promise(resolve => server.close(resolve));
+      getRedisClient().disconnect();
+    }
+
+    // Verify Nginx fans /health across app-1 and app-2 replicas
+    const healths = await Promise.all(
+      Array.from({ length: 20 }, () => fetch(`${BASE_URL}/health`).then(r => r.json()))
+    );
+    const instances = new Set(healths.map(h => h.instance));
+    expect(instances.has('app-1')).toBe(true);
+    expect(instances.has('app-2')).toBe(true);
+  });
 });
