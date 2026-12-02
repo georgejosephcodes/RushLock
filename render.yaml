@@ -16,6 +16,8 @@ services:
         value: production
       - key: EMBED_WORKERS
         value: "true"
+      - key: ADMIN_TOKEN
+        generateValue: true
       - key: REDIS_URL
         fromService:
           type: keyvalue

@@ -28,9 +28,13 @@ let redis;
 let pool;
 
 async function createTestItem({ totalStock = 10, priceCents = 500, saleStartAt = '2026-01-01T00:00:00Z' } = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (process.env.ADMIN_TOKEN) {
+    headers['x-admin-token'] = process.env.ADMIN_TOKEN;
+  }
   const res = await fetch(`${BASE_URL}/api/items`, {
     method:  'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body:    JSON.stringify({
       title: `Test Drop ${uuidv4().slice(0, 8)}`,
       priceCents,
@@ -456,5 +460,39 @@ describe('RushLock Integration Tests', () => {
     });
     expect(zeroStockRetry.status).toBe(202);
     expect(zeroStockRetry.body.orderId).toBe(originalOrderId);
+  });
+
+  test('9. Metrics reads active items via items:active set and requireAdmin enforces x-admin-token', async () => {
+    const item = await createTestItem({ totalStock: 7 });
+    const metricsRes = await fetch(`${BASE_URL}/api/metrics`);
+    expect(metricsRes.status).toBe(200);
+    const metrics = await metricsRes.json();
+    expect(metrics.items[item.id]).toBe(7);
+
+    const prevToken = process.env.ADMIN_TOKEN;
+    const prevEnv   = process.env.NODE_ENV;
+    process.env.ADMIN_TOKEN = 'super-secret-admin-token';
+
+    let requireAdmin;
+    jest.isolateModules(() => {
+      ({ requireAdmin } = require('../src/middleware/admin'));
+    });
+
+    const app = express();
+    app.post('/admin-test', requireAdmin, (_req, res) => res.status(200).json({ ok: true }));
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/admin-test`;
+
+    try {
+      expect((await fetch(url, { method: 'POST' })).status).toBe(401);
+      expect((await fetch(url, { method: 'POST', headers: { 'x-admin-token': 'wrong' } })).status).toBe(403);
+      expect((await fetch(url, { method: 'POST', headers: { 'x-admin-token': 'super-secret-admin-token' } })).status).toBe(200);
+    } finally {
+      if (prevToken === undefined) delete process.env.ADMIN_TOKEN;
+      else process.env.ADMIN_TOKEN = prevToken;
+      process.env.NODE_ENV = prevEnv;
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 });

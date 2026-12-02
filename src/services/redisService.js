@@ -136,6 +136,7 @@ async function setItemMeta(itemId, meta) {
 async function seedItemStock(itemId, stock, meta = null) {
   const redis = getRedisClient();
   await redis.set(`item:${itemId}:stock`, stock);
+  await redis.sadd('items:active', itemId);
   if (meta) {
     await setItemMeta(itemId, meta);
   }

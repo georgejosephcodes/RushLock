@@ -23,17 +23,18 @@ router.get('/', async (_req, res) => {
   try {
     const redis = getRedisClient();
 
-    // 1. All item stock keys in Redis
-    const stockKeys   = await redis.keys('item:*:stock');
+    // 1. All active item stock keys via tracked set (avoids blocking O(N) KEYS)
+    const itemIds     = await redis.smembers('items:active');
+    const stockKeys   = itemIds.map(id => `item:${id}:stock`);
     const stockValues = stockKeys.length
       ? await redis.mget(...stockKeys)
       : [];
 
     const items = {};
-    stockKeys.forEach((key, i) => {
-      // key format: item:{uuid}:stock  → extract the uuid
-      const itemId   = key.split(':')[1];
-      items[itemId]  = parseInt(stockValues[i], 10);
+    itemIds.forEach((itemId, i) => {
+      if (stockValues[i] !== null) {
+        items[itemId] = parseInt(stockValues[i], 10);
+      }
     });
 
     // 2. Active holds waiting for payment

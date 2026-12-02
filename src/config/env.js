@@ -13,6 +13,16 @@ const envSchema = z.object({
   HOLD_TTL_SECONDS:   z.string().default('600').transform(Number),
   SYNC_BATCH_SIZE:    z.string().default('50').transform(Number),
   SYNC_INTERVAL_MS:   z.string().default('500').transform(Number),
+
+  ADMIN_TOKEN:        z.string().min(1).optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production' && !data.ADMIN_TOKEN) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['ADMIN_TOKEN'],
+      message: 'ADMIN_TOKEN is required when NODE_ENV=production',
+    });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);
