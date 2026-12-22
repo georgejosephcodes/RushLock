@@ -1,0 +1,55 @@
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+}
+
+.bar span {
+  flex-basis: 0;
+  min-width: 3px;
+  border-radius: 4px;
+  background: var(--tone);
+  transition: flex-grow 250ms var(--ease-out);
+}
+
+[data-tone='available'] {
+  --tone: var(--unit);
+}
+
+[data-tone='held'] {
+  --tone: var(--pending);
+}
+
+[data-tone='confirmed'] {
+  --tone: var(--ok);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.75rem;
+  margin-top: 0.875rem;
+}
+
+.legend div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.legend div::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--tone);
+  content: '';
+}
+
+.legend dt {
+  color: var(--muted);
+}
+
+.legend dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

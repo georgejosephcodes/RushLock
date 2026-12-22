@@ -127,7 +127,7 @@ Measured locally on the Docker Compose stack (`app` + `db-sync-worker` + `reclai
 | Server errors (`5xx`) | **0** |
 | Oversold units (`npm run verify`) | **0** (`redis_stock (0) + active_orders (100) = 100`, 0 duplicate keys) |
 | PostgreSQL active connections (`pg_stat_activity`) | **3** |
-| Integration test suite (`npm test`) | **12 / 12 passed** |
+| Integration test suite (`npm test`) | **14 / 14 passed** |
 
 > **Why single API server instead of Nginx + multi-replica locally?** We benchmarked both side-by-side (`10,000` requests, `200` connections): Nginx + 2 containers delivered `5,002 req/s` (`p95 98 ms`, `p99 245 ms`), whereas a single Node process delivered `5,000 req/s` with **>3x lower tail latency** (`p95 71 ms`, `p99 73 ms`) and aligns directly with Render + Redis KV + Neon DB deployment (`EMBED_WORKERS=true`).
 
@@ -158,8 +158,8 @@ git clone https://github.com/georgejosephcodes/RushLock.git
 cd RushLock
 
 # 2. Configure
-cp .env.example .env
-# Create .env.local with localhost:5433 / localhost:6380 for host scripts & tests:
+cp backend/.env.example backend/.env
+# Create backend/.env.local with localhost:5433 / localhost:6380 for host scripts & tests:
 #   DATABASE_URL=postgresql://rushlock:rushlock@localhost:5433/rushlock
 #   REDIS_URL=redis://localhost:6380
 
@@ -169,12 +169,21 @@ docker compose up -d --build
 
 **Visit `http://localhost:8080/docs`** — Scalar API playground loads automatically.
 
+```bash
+# 4. Start the frontend (Node 20.19+)
+cd frontend && npm install && npm run dev
+```
+
+**Visit `http://localhost:5173`** — live operations, concurrency simulator and system map. The Admin page edits stock and deletes items, simulations and their orders. It asks for `SECURITY_CODE` from `backend/.env` (default `test-admin`; change it before exposing the API). See [frontend/README.md](frontend/README.md).
+
 ---
 
 ## Running Tests & Benchmarks
 
 ```bash
-# 1. Run full integration suite (12 tests: races, idempotency, JWT, token bucket, XAUTOCLAIM, shutdown)
+cd backend
+
+# 1. Run full integration suite (15 tests: races, idempotency, JWT, token bucket, XAUTOCLAIM, shutdown, admin)
 npm test
 
 # 2. Seed a benchmark item (ensure RATE_LIMIT_PER_SECOND=10000 in .env for load testing)
@@ -202,6 +211,11 @@ ITEM_ID="$ITEM_ID" TOTAL_STOCK=100 npm run verify
 | `POST` | `/api/orders/checkout` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Atomic reserve (1/user cap) — returns 202 or 409 |
 | `POST` | `/api/orders/:id/pay` | `Authorization: Bearer <jwt>` (`x-dev-user-id` dev fallback) | Confirm payment, clear hold |
 | `GET` | `/api/metrics` | None | Live Redis stock, pending holds, DB order counts & stream length |
+| `POST` | `/api/admin/session` | `x-access-code` (`SECURITY_CODE`) | Open a one-hour admin session |
+| `GET` | `/api/admin/items` | Admin session | Items with stock and order counts |
+| `POST` | `/api/admin/items/delete` | Admin session | Permanently delete items with their orders, holds and stream entries |
+| `POST` | `/api/admin/items/:id/stock` | Admin session | Set an item's total units; held and sold units cannot be removed |
+| `GET` | `/api/admin/security` | Admin session | Protections and configuration of this instance, without secret values |
 | `GET` | `/health` | None | Instance health check |
 | `GET` | `/docs` | None | Scalar OpenAPI 3.1 playground (`/` redirects here) |
 
@@ -240,20 +254,24 @@ For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js
 ## Project Structure
 
 ```
-src/
-├── server.js                    ← Entry point (+ optional EMBED_WORKERS)
-├── config/                      ← env, redis, db singletons
-├── routes/                      ← checkout, payment, items, metrics
-├── controllers/                 ← checkout, payment, items
-├── middleware/                  ← auth (JWT), admin, idempotency, rateLimiter
-├── services/                    ← redisService, streamService, syncService, socketService
-├── workers/                     ← autoReclaimWorker, dbSyncWorker
-├── scripts/                     ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua
-└── docs/                        ← openapi.json
-benchmark/
-├── load-test.js                 ← Autocannon 10k requests
-└── verify-integrity.js          ← Zero-oversell assertion
-tests/rushlock.test.js           ← 12 Jest integration tests
-sql/init.sql                     ← PostgreSQL schema
+backend/
+├── src/
+│   ├── server.js                ← Entry point (+ optional EMBED_WORKERS)
+│   ├── config/                  ← env, redis, db singletons
+│   ├── routes/                  ← checkout, payment, items, metrics, admin
+│   ├── controllers/             ← checkout, payment, items, admin, security
+│   ├── middleware/              ← auth (JWT), admin, adminSession, idempotency, rateLimiter
+│   ├── services/                ← redisService, streamService, syncService, cleanupService, socketService
+│   ├── workers/                 ← autoReclaimWorker, dbSyncWorker
+│   ├── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua
+│   └── docs/                    ← openapi.json
+├── benchmark/                   ← Autocannon 10k requests, zero-oversell assertion
+├── tests/rushlock.test.js       ← 14 Jest integration tests
+├── sql/init.sql                 ← PostgreSQL schema
+└── Dockerfile
+frontend/
+├── src/                         ← React app (pages, components, lib)
+└── dev/checkoutRelay.ts         ← Development-only relay for concurrent simulations
+docker-compose.yml               ← Local stack
 render.yaml                      ← Render single-service + KV blueprint
 ```

@@ -1,0 +1,102 @@
+.hero {
+  margin-bottom: 1.25rem;
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+
+.hero strong {
+  margin-right: 0.25rem;
+  color: var(--text);
+  font-size: 3.5rem;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.readings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+
+.readings div {
+  padding: 1rem 1.25rem 1.125rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.value {
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.source {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+
+.live {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.charts {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.charts h2 {
+  padding: 1rem 1.25rem 0;
+}
+
+.charts > p {
+  padding: 0.25rem 1.25rem 0;
+}
+
+.items {
+  width: 100%;
+  margin: 0.75rem 0 1rem;
+}
+
+.items th,
+.items td {
+  padding: 0.5rem 1rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+}
+
+.items th:first-child {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.items td:last-child {
+  width: 1%;
+  padding-right: 0;
+}
+
+.items thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 75rem) {
+  .live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 48rem) {
+  .readings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero strong {
+    font-size: 2.75rem;
+  }
+}

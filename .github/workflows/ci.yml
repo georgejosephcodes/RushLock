@@ -20,14 +20,18 @@ jobs:
         with:
           node-version: 20
           cache: npm
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
+        working-directory: backend
         run: npm ci
 
       - name: Check JavaScript syntax
+        working-directory: backend
         run: find src benchmark tests -name '*.js' -exec node --check {} +
 
       - name: Create CI environment files
+        working-directory: backend
         run: |
           cp .env.example .env
           sed -i 's/^RATE_LIMIT_PER_SECOND=.*/RATE_LIMIT_PER_SECOND=10000/' .env
@@ -52,9 +56,11 @@ jobs:
           exit 1
 
       - name: Run Jest integration test suite
+        working-directory: backend
         run: npm test
 
       - name: Run load smoke test and zero-oversell integrity check
+        working-directory: backend
         run: |
           ITEM_ID=$(curl -sf -X POST http://localhost:8080/api/items \
             -H "Content-Type: application/json" \

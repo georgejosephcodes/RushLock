@@ -1,0 +1,77 @@
+.legend {
+  display: flex;
+  gap: 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+
+.legend strong {
+  flex: none;
+  min-width: 3.25rem;
+  font-weight: 600;
+}
+
+.legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+}
+
+.legend i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--unit);
+}
+
+.legend [data-swatch='pending'] {
+  background: var(--pending);
+}
+
+.legend [data-swatch='ok'] {
+  background: var(--ok);
+}
+
+.legend [data-swatch='refused'] {
+  background: var(--refused);
+}
+
+.legend [data-swatch='bad'] {
+  background: var(--bad);
+}
+
+.legend [data-swatch='sync'] {
+  background: var(--control);
+}
+
+.legend [data-swatch='line'],
+.legend [data-swatch='path'] {
+  width: 20px;
+  height: 2px;
+  background: var(--control);
+}
+
+.legend [data-swatch='path'] {
+  height: 3px;
+  background: var(--ok);
+}
+
+.legend [data-swatch='code'] {
+  width: 20px;
+  background: #1d3327;
+  outline: 1px solid var(--ok);
+  outline-offset: -1px;
+}
+
+@media (max-width: 48rem) {
+  .legend {
+    flex-direction: column;
+  }
+}

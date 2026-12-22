@@ -7,6 +7,7 @@ services:
   - type: web
     name: flashdrop
     runtime: node
+    rootDir: backend
     plan: free
     buildCommand: npm install
     startCommand: npm start
@@ -19,6 +20,8 @@ services:
       - key: ADMIN_TOKEN
         generateValue: true
       - key: JWT_SECRET
+        generateValue: true
+      - key: SECURITY_CODE
         generateValue: true
       - key: REDIS_URL
         fromService:

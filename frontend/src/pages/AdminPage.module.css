@@ -1,0 +1,264 @@
+.gate {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 26rem;
+  padding: 1.75rem;
+}
+
+.gate svg {
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+}
+
+.gate label,
+.dialog label {
+  display: block;
+  margin-top: 1rem;
+  font-size: 0.875rem;
+  font-weight: 560;
+}
+
+.gate input,
+.dialog input {
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.gate input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+.gate button {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.error {
+  color: #ff9e94;
+  font-size: 0.875rem;
+}
+
+.error:empty {
+  display: none;
+}
+
+.lead {
+  margin: 0.375rem 0 1rem;
+}
+
+.checks {
+  margin-top: 1.25rem;
+}
+
+.checks li {
+  --tone: var(--ok);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.5rem 3rem;
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.checks [data-state='warn'] {
+  --tone: var(--pending);
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.state::before {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--tone);
+  content: '';
+}
+
+.body {
+  display: grid;
+  gap: 0.375rem;
+  max-width: 42rem;
+}
+
+.body code {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.action {
+  font-weight: 600;
+}
+
+.actions,
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bar {
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.bar .actions {
+  margin-left: auto;
+}
+
+.danger {
+  border-color: #a9524a;
+  background: #3a1a17;
+  color: #ffd5d0;
+}
+
+.message {
+  min-height: 1.5rem;
+  margin-top: 0.25rem;
+  font-weight: 560;
+}
+
+.empty {
+  padding: 3rem 1.25rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  text-align: center;
+}
+
+.table {
+  width: 100%;
+}
+
+.table th,
+.table td {
+  padding: 0.5rem 0 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+}
+
+.table th:first-child {
+  overflow-wrap: anywhere;
+  padding-left: 0;
+  text-align: left;
+}
+
+.table td:last-child {
+  width: 1%;
+}
+
+.rowActions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.table thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.dead {
+  margin-left: 0.625rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 4px;
+  background: var(--line-strong);
+  font-size: 0.75rem;
+}
+
+.dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.dialog input {
+  margin-top: 0.375rem;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.65);
+}
+
+.dialog p {
+  margin-top: 0.625rem;
+}
+
+.dialog h2 {
+  overflow-wrap: anywhere;
+}
+
+.dialog .actions {
+  justify-content: flex-end;
+  margin-top: 1.5rem;
+}
+
+@media (hover: hover) {
+  .danger:hover:not(:disabled) {
+    border-color: var(--bad);
+    background: #52231e;
+  }
+}
+
+@media (max-width: 48rem) {
+  .bar .actions {
+    margin-left: 0;
+  }
+
+  /* Each item becomes a block with labeled numbers. */
+  .table thead {
+    display: none;
+  }
+
+  .table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem 0.75rem;
+    padding: 0.875rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .table th,
+  .table td,
+  .table td:last-child {
+    width: auto;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .table th:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .table td[data-label]::before {
+    display: block;
+    color: var(--muted);
+    font-size: 0.75rem;
+    content: attr(data-label);
+  }
+
+  .table td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .checks li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,281 @@
+:root {
+  --bg: #101211;
+  --panel: #171a19;
+  --raised: #202423;
+  --line: #2b302e;
+  --line-strong: #414845;
+  --control: #69736e;
+  --text: #e9ecea;
+  --muted: #a3ada8;
+
+  /* Green: accepted or confirmed. Amber: held or pending. Red: refused or failed. */
+  --ok: #3ddc84;
+  --pending: #f0ab2e;
+  --bad: #ff6557;
+  --refused: #a9524a;
+  --unit: #c3cbc7;
+
+  --radius: 6px;
+  --gutter: clamp(1rem, 3vw, 2.5rem);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Archivo Variable', system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  accent-color: var(--ok);
+  caret-color: var(--ok);
+  scrollbar-color: var(--line-strong) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ol,
+ul,
+pre,
+table,
+figure {
+  margin: 0;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: 1.75rem;
+  font-weight: 650;
+  font-stretch: 108%;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font-size: 1.125rem;
+  font-weight: 620;
+}
+
+h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+a {
+  color: inherit;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 0.2em;
+}
+
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+
+button,
+a,
+summary,
+select {
+  touch-action: manipulation;
+}
+
+button,
+summary,
+select {
+  cursor: pointer;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+main:focus {
+  outline: none;
+}
+
+::selection {
+  background: var(--ok);
+  color: var(--bg);
+}
+
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  font-variant-ligatures: none;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.5rem;
+  max-width: 90rem;
+  padding: 2rem var(--gutter) 4rem;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+
+.page-head p {
+  max-width: 44rem;
+  margin-top: 0.375rem;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--ok);
+  color: #06180d;
+}
+
+.button.compact {
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  font-size: 0.875rem;
+}
+
+@media (hover: hover) {
+  .button:hover:not(:disabled) {
+    border-color: var(--control);
+    background: #2a2f2d;
+  }
+
+  .button.primary:hover:not(:disabled) {
+    border-color: transparent;
+    background: #62e69c;
+  }
+}
+
+/* A group of mutually exclusive choices. */
+.choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.choices button {
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+  transition: color 150ms ease;
+}
+
+.choices button:hover {
+  color: var(--text);
+}
+
+.choices button[aria-pressed='true'] {
+  background: var(--line-strong);
+  color: var(--text);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .button.compact,
+  .choices button {
+    min-height: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-property: color, background-color, border-color, opacity !important;
+    animation: none !important;
+  }
+}

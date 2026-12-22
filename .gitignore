@@ -59,4 +59,5 @@ References/
 # Agent working files (context & progress tracking)
 # ──────────────────────────────────────────────
 .agent/
+.claude/
 
