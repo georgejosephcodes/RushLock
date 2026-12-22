@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { clockTime, count, duration, millis } from '../lib/format';
-import { tally, type Lane, type Outcome, type Run } from '../lib/run';
-import { payAll, payFor } from '../lib/simulator';
+import { payable as payableLanes, tally, type Lane, type Outcome, type Run } from '../lib/run';
+import { config, declineFor, payAll, payFor } from '../lib/simulator';
+import { useStore } from '../lib/store';
 import { useServerNow } from '../lib/telemetry';
 import { Icon } from './Icon';
 import { Legend } from './Legend';
@@ -32,6 +33,8 @@ function axis(elapsed: number) {
 export function Lanes({ run }: { run: Run }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<number | null>(null);
+  const [paying, setPaying] = useState<number | null>(null);
+  const { payFail } = useStore(config);
   /** Position on the time axis while replaying. Null shows the present. */
   const [head, setHead] = useState<number | null>(null);
   const frame = useRef(0);
@@ -68,7 +71,9 @@ export function Lanes({ run }: { run: Run }) {
     filter === 'all' ? true : filter === 'reserved' ? lane.outcome === 'reserved' : lane.outcome && lane.outcome !== 'reserved',
   );
   const refused = totals.answered - totals.reserved;
-  const payable = run.lanes.filter((lane) => lane.order === 'held').length;
+  const payable = payableLanes(run.lanes).length;
+  const secondsLeft = (lane: Lane) =>
+    lane.order === 'held' ? Math.max(0, Math.ceil((lane.holdExpiresAt! - now) / 1000)) : 0;
   const filters: [Filter, string][] = [
     ['all', `All ${count(run.lanes.length)}`],
     ['reserved', `Reserved ${count(totals.reserved)}`],
@@ -107,7 +112,7 @@ export function Lanes({ run }: { run: Run }) {
         )}
         {payable > 0 && (
           <button type="button" className={`button compact ${styles.payAll}`} onClick={() => void payAll()}>
-            Pay for all {count(payable)} held
+            Pay for all {count(payable)} held{payFail > 0 && `, ${payFail}% fail`}
           </button>
         )}
       </div>
@@ -129,6 +134,7 @@ export function Lanes({ run }: { run: Run }) {
           title="Orders"
           items={[
             { swatch: 'pending', label: 'Held, with time left to pay' },
+            { swatch: 'bad', label: 'Payment declined, can retry until the hold ends' },
             { swatch: 'ok', label: 'Confirmed, paid in time' },
           ]}
         />
@@ -152,14 +158,18 @@ export function Lanes({ run }: { run: Run }) {
               key={lane.n}
               lane={lane}
               phase={phaseOf(lane)}
-              left={lane.order === 'held' ? Math.max(0, Math.ceil((lane.holdExpiresAt! - now) / 1000)) : 0}
+              left={secondsLeft(lane)}
               open={open === lane.n}
               onToggle={setOpen}
+              onPay={setPaying}
             />
           ))}
         </ol>
         {shown.length === 0 && <p className={styles.none}>No buyers in this group.</p>}
       </div>
+      {paying !== null && (
+        <PayDialog lane={run.lanes[paying]} left={secondsLeft(run.lanes[paying])} onClose={() => setPaying(null)} />
+      )}
     </section>
   );
 }
@@ -171,9 +181,10 @@ type RowProps = {
   left: number;
   open: boolean;
   onToggle: (n: number | null) => void;
+  onPay: (n: number) => void;
 };
 
-const LaneRow = memo(function LaneRow({ lane, phase, left, open, onToggle }: RowProps) {
+const LaneRow = memo(function LaneRow({ lane, phase, left, open, onToggle, onPay }: RowProps) {
   const { outcome, sentAt, ms } = lane;
   const tone = phase !== 'answered' ? 'wait' : outcome === 'reserved' ? 'ok' : outcome === 'failed' ? 'bad' : 'refused';
   const result = phase === 'queued' ? 'Waiting' : phase === 'sent' ? 'Requesting' : OUTCOME[outcome!];
@@ -200,7 +211,7 @@ const LaneRow = memo(function LaneRow({ lane, phase, left, open, onToggle }: Row
         {phase === 'answered' && lane.orderId && (
           <>
             <code>{lane.orderId.slice(0, 8)}</code>
-            <OrderState lane={lane} left={left} />
+            <OrderState lane={lane} left={left} onPay={onPay} />
           </>
         )}
       </span>
@@ -209,7 +220,7 @@ const LaneRow = memo(function LaneRow({ lane, phase, left, open, onToggle }: Row
   );
 });
 
-function OrderState({ lane, left }: { lane: Lane; left: number }) {
+function OrderState({ lane, left, onPay }: Pick<RowProps, 'lane' | 'left' | 'onPay'>) {
   if (lane.order === 'confirmed') return <span data-state="confirmed">Confirmed</span>;
   if (lane.order === 'expired') return <span>Expired, returned</span>;
   if (lane.order === 'paying') return <span data-state="held">Paying…</span>;
@@ -217,11 +228,57 @@ function OrderState({ lane, left }: { lane: Lane; left: number }) {
   if (left === 0) return <span data-state="held">Time is up</span>;
   return (
     <>
-      <span data-state="held">Held {duration(left * 1000)}</span>
-      <button type="button" className={styles.pay} onClick={() => void payFor(lane)}>
-        Pay<span className="visually-hidden"> for buyer {lane.n + 1}</span>
+      <span data-state={lane.declined ? 'declined' : 'held'}>
+        {lane.declined ? 'Declined' : 'Held'} {duration(left * 1000)}
+      </span>
+      <button type="button" className={styles.pay} onClick={() => onPay(lane.n)}>
+        {lane.declined ? 'Retry' : 'Pay'}
+        <span className="visually-hidden"> for buyer {lane.n + 1}</span>
       </button>
     </>
+  );
+}
+
+function PayDialog({ lane, left, onClose }: { lane: Lane; left: number; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  const open = lane.order === 'held' && left > 0;
+  const finish = (settle: (lane: Lane) => unknown) => {
+    void settle(lane);
+    onClose();
+  };
+
+  return (
+    <dialog ref={dialog} aria-labelledby="pay-title" onClose={onClose}>
+      <h2 id="pay-title">Payment for buyer {String(lane.n + 1).padStart(3, '0')}</h2>
+      <p className="muted small">
+        Order <code>{lane.orderId?.slice(0, 8)}</code>
+      </p>
+      {open ? (
+        <p>
+          The unit is held for <strong>{duration(left * 1000)}</strong>. If payment fails, the buyer can retry until then.
+        </p>
+      ) : (
+        <p role="status">
+          {lane.order === 'confirmed' ? 'This order is already paid.' : 'This order can no longer be paid. The hold has ended.'}
+        </p>
+      )}
+      <div className={styles.payActions}>
+        <button type="button" className="button" onClick={onClose}>
+          Close
+        </button>
+        {open && (
+          <>
+            <button type="button" className="button" onClick={() => finish(declineFor)}>
+              Fail payment
+            </button>
+            <button type="button" className="button primary" autoFocus onClick={() => finish(payFor)}>
+              Complete payment
+            </button>
+          </>
+        )}
+      </div>
+    </dialog>
   );
 }
 

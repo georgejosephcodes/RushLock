@@ -2,7 +2,7 @@ import * as api from './api';
 import type { Buyer, Item } from './api';
 import { report } from './feed';
 import { plural } from './format';
-import { applyLines, patchOrder, type Lane, type RelayLine, type Run } from './run';
+import { applyLines, patchOrder, payable, pickShare, type Lane, type RelayLine, type Run } from './run';
 import { onOrderEvent, watch } from './socket';
 import { createStore } from './store';
 import { poll } from './telemetry';
@@ -15,12 +15,21 @@ export const LIMITS = {
   buyers: { min: 1, max: 500 },
   concurrency: { min: 1, max: 200 },
   hold: { min: 5, max: 600 },
+  payFail: { min: 0, max: 100 },
 };
 
 /** itemId null means that the run creates its own item. */
-export type Config = { itemId: string | null; units: number; buyers: number; concurrency: number; hold: number };
+export type Config = {
+  itemId: string | null;
+  units: number;
+  buyers: number;
+  concurrency: number;
+  hold: number;
+  /** Percentage of payments declined when all held orders are paid at once. */
+  payFail: number;
+};
 
-export const config = createStore<Config>({ itemId: null, units: 20, buyers: 200, concurrency: 100, hold: 30 });
+export const config = createStore<Config>({ itemId: null, units: 20, buyers: 200, concurrency: 100, hold: 30, payFail: 0 });
 export const run = createStore<Run | null>(null);
 export const launchState = createStore<{ busy: boolean; error: string }>({ busy: false, error: '' });
 /** Checkouts refused for this page since it opened. The backend keeps no such count. */
@@ -187,7 +196,7 @@ export async function payFor(lane: Lane) {
   const { orderId, userId } = lane;
   if (!orderId || lane.order !== 'held') return;
   const update = (change: Partial<Lane>) => run.set(patchOrder(run.get()!, orderId, change, Date.now()));
-  update({ order: 'paying', message: undefined });
+  update({ order: 'paying', declined: false, message: undefined });
   const buyer = tokenBuyer.get();
   const { status } = await api.pay(buyer?.userId === userId ? buyer : { userId }, orderId);
   if (status === 200) update({ order: 'confirmed', endedAt: Date.now() });
@@ -195,8 +204,22 @@ export async function payFor(lane: Lane) {
   else update({ order: 'held', message: `Payment did not go through (${status ? `HTTP ${status}` : 'no answer'}). Try again.` });
 }
 
-export const payAll = () =>
-  Promise.all((run.get()?.lanes ?? []).filter((lane) => lane.order === 'held').map((lane) => payFor(lane)));
+/**
+ * Simulates a payment provider that declines the card. The API hears nothing about it, as with a
+ * real provider, so the hold stays until the buyer pays or it expires.
+ */
+export function declineFor({ orderId, userId, order }: Lane) {
+  if (!orderId || order !== 'held') return;
+  const change = { declined: true, message: 'Payment declined. The unit stays held until the hold ends.' };
+  run.set(patchOrder(run.get()!, orderId, change, Date.now()));
+  report({ kind: 'rejected', name: 'payment declined', detail: 'Unit still held', source: 'Simulator', orderId, userId });
+}
+
+export function payAll() {
+  const lanes = payable(run.get()?.lanes ?? []);
+  const declined = pickShare(lanes, config.get().payFail);
+  return Promise.all(lanes.map((lane) => (declined.has(lane) ? declineFor(lane) : payFor(lane))));
+}
 
 /** Reads the buyer from a JWT for display. The server alone verifies it. */
 export function parseToken(input: string): TokenBuyer | null {

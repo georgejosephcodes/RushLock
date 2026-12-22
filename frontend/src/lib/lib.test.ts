@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { luaLines, rangeOf, steps } from './lua';
-import { applyLines, outcomeOf, patchOrder, tally, verify, type Run } from './run';
+import { applyLines, outcomeOf, patchOrder, payable, pickShare, tally, verify, type Run } from './run';
 import { pendingSync } from './telemetry';
 
 const newRun = (units: number, buyers: number): Run => ({
@@ -52,6 +52,15 @@ describe('run', () => {
     expect(verify(run, 1, 150, 200, 0)).toBe('settling');
     expect(verify(run, 1, 150, 9999, 0)).toBe('mismatch');
     expect(verify(run, -1, 150, 9999, 0)).toBe('mismatch');
+  });
+
+  test('a declined payment keeps its hold and leaves bulk payment', () => {
+    const held = applyLines(newRun(10, 10), Array.from({ length: 10 }, (_, n) => accepted(n)), 0);
+    expect([0, 30, 100].map((percent) => pickShare(held.lanes, percent).size)).toEqual([0, 3, 10]);
+    const declined = patchOrder(held, 'o0', { declined: true }, 1);
+    expect(tally(declined.lanes)).toMatchObject({ held: 10, declined: 1 });
+    expect(payable(declined.lanes)).toHaveLength(9);
+    expect(tally(patchOrder(declined, 'o0', { order: 'expired' }, 2).lanes)).toMatchObject({ held: 9, declined: 0 });
   });
 
   test('a duplicate in flight or an outage is not called sold out', () => {

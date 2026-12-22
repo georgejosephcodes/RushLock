@@ -17,6 +17,8 @@ export type Lane = {
   orderId?: string;
   holdExpiresAt?: number;
   order?: OrderState;
+  /** The last payment attempt was declined. The hold stays until it is paid or expires. */
+  declined?: boolean;
   /** Local wall-clock times for the lane's history. */
   answeredAt?: number;
   pushedAt?: number;
@@ -100,6 +102,18 @@ export function patchOrder(run: Run, orderId: string, change: Partial<Lane>, now
   return { ...run, lanes, slots, changedAt: change.order ? now : run.changedAt };
 }
 
+/** Held orders that a bulk payment covers. Declined ones wait for their own retry. */
+export const payable = (lanes: Lane[]) => lanes.filter((lane) => lane.order === 'held' && !lane.declined);
+
+/** Picks the given share of lanes at random, rounded to whole payments. */
+export function pickShare(lanes: Lane[], percent: number): Set<Lane> {
+  const shuffled = lanes
+    .map((lane) => ({ lane, rank: Math.random() }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ lane }) => lane);
+  return new Set(shuffled.slice(0, Math.round((lanes.length * percent) / 100)));
+}
+
 export type Tally = {
   answered: number;
   inFlight: number;
@@ -109,6 +123,8 @@ export type Tally = {
   failed: number;
   /** Reservations not yet known to be confirmed or expired. */
   held: number;
+  /** Held orders whose last payment was declined. */
+  declined: number;
   confirmed: number;
   expired: number;
   /** Requests in flight at the busiest moment. */
@@ -147,6 +163,7 @@ export function tally(lanes: Lane[]): Tally {
     ),
     failed: has((lane) => lane.outcome === 'failed'),
     held: reserved - confirmed - expired,
+    declined: has((lane) => lane.order === 'held' && lane.declined === true),
     confirmed,
     expired,
     peak,

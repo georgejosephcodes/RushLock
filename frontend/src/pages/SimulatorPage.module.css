@@ -98,12 +98,12 @@
 
 .fields {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.25rem 1.5rem;
 }
 
 .launch {
+  grid-column: span 1 / -1;
   padding-top: 1.6875rem;
 }
 
@@ -252,17 +252,11 @@
 
 @media (max-width: 80rem) {
   .fields {
-    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .facts {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .launch {
-    grid-column: 1 / -1;
-    padding: 0;
   }
 
   .outcome {

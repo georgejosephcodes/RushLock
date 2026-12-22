@@ -180,6 +180,18 @@
   background: var(--ok);
 }
 
+.order [data-state='declined']::before {
+  background: var(--bad);
+}
+
+.payActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
 .pay {
   position: relative;
   z-index: 1;

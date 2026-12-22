@@ -15,6 +15,7 @@ Needs Node 20.19 or newer. Set `API_ORIGIN` to use another API, for example `API
 - A browser opens about six connections per host. In development, a small relay in the Vite server (`dev/checkoutRelay.ts`) sends the real checkout requests instead. Production builds do not contain it.
 - Simulated buyers use `x-dev-user-id`. The API accepts that header only when `JWT_SECRET` is unset and `NODE_ENV` is not `production`. With a buyer JWT, a run has one buyer.
 - For large bursts, set `RATE_LIMIT_PER_SECOND=10000` in the backend's `.env`.
+- "Payments that fail" is the share declined by "Pay for all". "Pay" on one buyer lets you complete or fail that payment. This page simulates the decline and sends nothing to the API, so the unit stays held until the buyer pays or the hold ends.
 - Each run with a new item adds a row to `items`. Delete old ones on the Admin page.
 
 ## Where the numbers come from

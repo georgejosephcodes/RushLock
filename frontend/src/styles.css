@@ -225,6 +225,28 @@ code,
   }
 }
 
+dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.65);
+}
+
+dialog p {
+  margin-top: 0.625rem;
+}
+
+dialog h2 {
+  overflow-wrap: anywhere;
+}
+
 /* A group of mutually exclusive choices. */
 .choices {
   display: inline-flex;

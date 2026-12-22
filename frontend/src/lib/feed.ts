@@ -8,7 +8,7 @@ export type FeedEvent = {
   kind: FeedKind;
   name: string;
   detail: string;
-  source: 'Socket.IO' | 'HTTP response' | 'Metrics poll';
+  source: 'Socket.IO' | 'HTTP response' | 'Metrics poll' | 'Simulator';
   orderId?: string;
   userId?: string;
 };

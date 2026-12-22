@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml)
 
-**Live API Playground:** [flashdrop-fogw.onrender.com/docs](https://flashdrop-fogw.onrender.com/docs) *(Render free tier — allow ~15s cold wake on first load)*
+**Live API:** [flashdrop-fogw.onrender.com](https://flashdrop-fogw.onrender.com) *(Render free tier — allow ~15s cold wake on first load)*
 
 > High-concurrency flash sale & ticket booking engine — built to handle the exact problem Ticketmaster, BookMyShow, and Nike SNKRS face: **10,000+ requests competing for 100 items at the exact same second without overselling or crashing the database.**
 
@@ -138,7 +138,6 @@ Measured locally on the Docker Compose stack (`app` + `db-sync-worker` + `reclai
 | Layer | Technology |
 |---|---|
 | API | Node.js + Express |
-| API Docs | Scalar — interactive OpenAPI 3.1 playground at `/docs` |
 | In-Memory Core | Redis 7 — Lua scripts + Streams + Sorted Sets + Pub/Sub |
 | Real-Time | Socket.IO + `@socket.io/redis-adapter` |
 | Database | PostgreSQL 16 (or Neon DB in production) |
@@ -166,8 +165,6 @@ cp backend/.env.example backend/.env
 # 3. Boot everything (app, db-sync-worker, reclaim-worker, Redis, Postgres)
 docker compose up -d --build
 ```
-
-**Visit `http://localhost:8080/docs`** — Scalar API playground loads automatically.
 
 ```bash
 # 4. Start the frontend (Node 20.19+)
@@ -216,8 +213,7 @@ ITEM_ID="$ITEM_ID" TOTAL_STOCK=100 npm run verify
 | `POST` | `/api/admin/items/delete` | Admin session | Permanently delete items with their orders, holds and stream entries |
 | `POST` | `/api/admin/items/:id/stock` | Admin session | Set an item's total units; held and sold units cannot be removed |
 | `GET` | `/api/admin/security` | Admin session | Protections and configuration of this instance, without secret values |
-| `GET` | `/health` | None | Instance health check |
-| `GET` | `/docs` | None | Scalar OpenAPI 3.1 playground (`/` redirects here) |
+| `GET` | `/health` | None | Instance health check (`/` redirects here) |
 
 **Required header on checkout:**
 ```
@@ -263,8 +259,7 @@ backend/
 │   ├── middleware/              ← auth (JWT), admin, adminSession, idempotency, rateLimiter
 │   ├── services/                ← redisService, streamService, syncService, cleanupService, socketService
 │   ├── workers/                 ← autoReclaimWorker, dbSyncWorker
-│   ├── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua
-│   └── docs/                    ← openapi.json
+│   └── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua
 ├── benchmark/                   ← Autocannon 10k requests, zero-oversell assertion
 ├── tests/rushlock.test.js       ← 14 Jest integration tests
 ├── sql/init.sql                 ← PostgreSQL schema

@@ -145,6 +145,14 @@ function Controls() {
             onChange={(hold) => update({ hold })}
           />
         )}
+        <NumberField
+          label="Payments that fail"
+          unit="%"
+          {...LIMITS.payFail}
+          value={settings.payFail}
+          disabled={busy}
+          onChange={(payFail) => update({ payFail })}
+        />
         <div className={styles.launch}>
           {running ? (
             <button type="button" className="button" onClick={stop}>
@@ -315,6 +323,12 @@ function Result({ run }: { run: Run }) {
             {VERDICT[verdict]}
             {verdict === 'mismatch' && !run.ownsItem && ' Someone else may be buying this item too.'}
           </p>
+          {totals.declined > 0 && (
+            <p className="muted small">
+              {count(totals.declined)} {totals.declined === 1 ? 'payment was' : 'payments were'} declined. Those units stay
+              held until the buyer pays or the hold ends.
+            </p>
+          )}
           {totals.expired > 0 && (
             <p className="muted small">
               {count(totals.expired)} {totals.expired === 1 ? 'hold' : 'holds'} expired and returned to stock.

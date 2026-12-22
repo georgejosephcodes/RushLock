@@ -18,7 +18,6 @@ const path              = require('path');
 const { fork }          = require('child_process');
 const express           = require('express');
 const http              = require('http');
-const { apiReference }  = require('@scalar/express-api-reference');
 
 const env                        = require('./config/env');
 const { query }                  = require('./config/db');
@@ -41,7 +40,7 @@ app.set('trust proxy', 1);
 app.use(express.json());
 
 // ── Root redirect & health check ─────────────────────────────────────────────
-app.get('/', (_req, res) => res.redirect('/docs'));
+app.get('/', (_req, res) => res.redirect('/health'));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', instance: env.INSTANCE_ID, ts: new Date().toISOString() });
@@ -53,17 +52,6 @@ app.use('/api/orders',          paymentRoutes);
 app.use('/api/items',           itemsRoutes);
 app.use('/api/metrics',         metricsRoutes);
 app.use('/api/admin',           adminRoutes);
-
-// ── Scalar interactive API docs at /docs ─────────────────────────────────────
-app.use('/docs', apiReference({
-  spec: { url: '/openapi.json' },
-  theme: 'purple',
-}));
-
-// Serve the raw spec so Scalar can fetch it
-app.get('/openapi.json', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'docs/openapi.json'));
-});
 
 const workers = [];
 
@@ -104,7 +92,6 @@ async function start() {
   server.listen(env.PORT, () => {
     const port = server.address()?.port ?? env.PORT;
     console.log(`[RushLock] ✅  Instance "${env.INSTANCE_ID}" listening on port ${port}`);
-    console.log(`[RushLock] 📖  API docs → http://localhost:${port}/docs`);
   });
 }
 
