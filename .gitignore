@@ -54,6 +54,7 @@ benchmark/results/
 # Internal reference & decision docs (not for GitHub)
 # ──────────────────────────────────────────────
 References/
+references/
 
 # ──────────────────────────────────────────────
 # Agent working files (context & progress tracking)

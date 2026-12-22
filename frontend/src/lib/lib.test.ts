@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { luaLines, rangeOf, steps } from './lua';
 import { applyLines, outcomeOf, patchOrder, payable, pickShare, tally, verify, type Run } from './run';
+import * as story from './story';
 import { pendingSync } from './telemetry';
 
 const newRun = (units: number, buyers: number): Run => ({
@@ -85,4 +86,11 @@ test('every step still matches the backend script, in order', () => {
     previous = to;
   }
   expect(previous).toBe(luaLines.length);
+});
+
+test('every dot in the story follows a line of the diagram', () => {
+  const lines = new Set(story.links.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
+  for (const { moves, title } of story.steps) {
+    for (const { path } of moves) path.slice(1).forEach((to, i) => expect(lines, title).toContain(`${path[i]}>${to}`));
+  }
 });

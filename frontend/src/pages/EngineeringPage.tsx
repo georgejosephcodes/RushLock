@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { Story } from '../components/Story';
 import styles from './EngineeringPage.module.css';
 
 /** Copied from the benchmark section of the repository README. */
@@ -69,6 +70,13 @@ export function EngineeringPage() {
           <p>Why RushLock is built this way. Each section says whether its claim is measured, tested or reasoned.</p>
         </div>
       </header>
+
+      <div>
+        <Story />
+        <p className={styles.more}>
+          For every part, file and failure case, open the <Link to="/system">system map</Link>.
+        </p>
+      </div>
 
       <section aria-labelledby="bench-title">
         <h2 id="bench-title">Measured: 10,000 requests for 100 units</h2>
