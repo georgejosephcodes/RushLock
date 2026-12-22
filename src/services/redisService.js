@@ -54,8 +54,8 @@ async function loadLuaScript() {
  * Atomically check durable reservation mapping, decrement stock, append
  * OrderReserved to orders:stream, and persist user-scoped reservation mapping.
  *
- * @param {{ orderId: string, userId: string, itemId: string, amountCents: number, idempotencyKey: string, reservationKey: string, mappingTtlSeconds?: number }} params
- * @returns {Promise<{ status: 'SUCCESS'|'EXISTING'|'SOLD_OUT', orderId?: string, streamId?: string }>}
+ * @param {{ orderId: string, userId: string, itemId: string, amountCents: number, idempotencyKey: string, reservationKey: string, mappingTtlSeconds?: number, holdTtlSeconds?: number }} params
+ * @returns {Promise<{ status: 'SUCCESS'|'EXISTING'|'ALREADY_RESERVED'|'SOLD_OUT', orderId?: string, streamId?: string, expireAt?: number }>}
  */
 async function reserveStock({
   orderId,

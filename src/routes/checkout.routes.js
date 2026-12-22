@@ -11,7 +11,7 @@ const { checkout }       = require('../controllers/checkout.controller');
  *
  * Middleware chain (in order):
  *   requireAuth     → Bearer JWT (or x-dev-user-id in dev/test when JWT_SECRET unset)
- *   rateLimiter     → 20 req/s per IP via Redis INCR+EXPIRE
+ *   rateLimiter     → token bucket per IP + per user (token_bucket.lua, Redis TIME)
  *   idempotency     → Redis SET NX dedup on X-Idempotency-Key header
  *   checkout        → Lua atomic reserve + stream publish
  */

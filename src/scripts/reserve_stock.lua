@@ -58,7 +58,8 @@ local streamId = redis.call(
   'itemId',         ARGV[3],
   'amountCents',    ARGV[4],
   'idempotencyKey', ARGV[5],
-  'timestamp',      nowMsStr
+  'timestamp',      nowMsStr,
+  'expireAt',       expireStr
 )
 
 redis.call('SET', KEYS[3], ARGV[1], 'EX', tonumber(ARGV[6]))

@@ -113,7 +113,7 @@ async function checkout(req, res) {
       status:       'RESERVED',
       orderId:      finalOrderId,
       holdExpiresAt,
-      message:      `Stock reserved. Complete payment within ${env.HOLD_TTL_SECONDS / 60} minutes.`,
+      message:      `Stock reserved. Complete payment within ${effectiveHoldTtl} seconds.`,
     });
 
   } catch (err) {

@@ -1,7 +1,7 @@
 /**
  * autoReclaimWorker.js
  *
- * Polls the `holds:expiry` sorted set every 5 seconds.
+ * Polls the `holds:expiry` sorted set every 2 seconds.
  * Uses reclaim_hold.lua so hold deletion, sorted-set cleanup, stock restoration,
  * and OrderExpired stream append execute atomically in one Redis transaction.
  */

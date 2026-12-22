@@ -38,7 +38,7 @@ async function listItems(_req, res) {
 }
 
 /**
- * POST /api/items  (admin seed endpoint — no auth for demo convenience)
+ * POST /api/items  (admin seed endpoint — guarded by requireAdmin / x-admin-token)
  *
  * Inserts the item into Postgres AND seeds item:{id}:stock + item:{id}:meta in Redis.
  * Rolls back the PG row if Redis seeding fails.

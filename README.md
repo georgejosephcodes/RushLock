@@ -15,18 +15,28 @@ RushLock eliminates PostgreSQL row-locking bottlenecks by moving the hot reserva
 ```mermaid
 flowchart TD
     C["Client Burst (10,000 req / 200 conns)"] -->|"POST /api/orders/checkout"| A1["Express API (app)"]
+    C -->|"POST /api/orders/:id/pay"| A1
 
     subgraph Ingest["Synchronous Ingest Path (Redis In-Memory)"]
         direction TB
         MW["JWT Auth → Token-Bucket Rate Limit (IP + User) → Idempotency Lease (SET NX)"]
-        LUA["reserve_stock.lua (Redis TIME · 1/User Cap · GET/DECR · SET hold · ZADD holds:expiry · XADD)"]
+        LUA["reserve_stock.lua (Redis TIME · 1/User Cap · GET/DECR · SET hold · ZADD holds:expiry · XADD OrderReserved)"]
+        CLAIM["claim_hold.lua (verify owner + deadline · DEL hold · ZREM · XADD OrderConfirmed)"]
         MW --> LUA
     end
 
     A1 --> MW
+    A1 -->|"pay (auth + rate limit)"| CLAIM
 
+    MW -->|"rate limited / duplicate in-flight"| S429["429 / 409"]
+    A1 -->|"sale not started / unknown item"| S403["403 NOT_STARTED / 404"]
     LUA -->|"stock <= 0 / already reserved"| S409["409 SOLD_OUT / ALREADY_RESERVED"]
-    LUA -->|"stock > 0"| R202["202 RESERVED + PUBLISH order:events"]
+    LUA -->|"stock > 0 (or idempotent replay → same orderId)"| R202["202 RESERVED"]
+    CLAIM -->|"owner + in time"| R200["200 CONFIRMED"]
+    CLAIM -->|"wrong user / expired"| S410["403 / 410"]
+
+    LUA -->|"XADD orders:stream"| DBS
+    CLAIM -->|"XADD orders:stream"| DBS
 
     subgraph Async["Asynchronous Background Workers (or EMBED_WORKERS=true)"]
         direction LR
@@ -34,8 +44,11 @@ flowchart TD
         DBS["dbSyncWorker + syncService (Group: dbSyncers + XAUTOCLAIM)"]
     end
 
-    R202 -->|"XADD orders:stream"| DBS
-    R202 -->|"Socket.IO room:user_{id}"| C
+    R202 -->|"PUBLISH order:events"| PS["Redis Pub/Sub order:events"]
+    R200 -->|"PUBLISH order:events"| PS
+    AR -->|"PUBLISH order:expired"| PS
+    PS --> SIO["socketService (Socket.IO + Redis adapter)"]
+    SIO -->|"emit to room:user_{id}"| C
 
     AR -->|"reclaim_hold.lua → INCR stock + SREM buyer + XADD OrderExpired"| REDIS[("Redis 7 (Stock · Holds · Stream · Pub/Sub)")]
     DBS -->|"Bulk UPSERT (50 rows or 500ms, pool max 10)"| PG[("PostgreSQL 16 / Neon DB")]
@@ -55,14 +68,19 @@ sequenceDiagram
     participant DB as PostgreSQL 16
 
     User->>API: POST /api/orders/checkout (Bearer JWT, X-Idempotency-Key)
-    API->>Redis: Token-bucket Lua check (per-IP & per-user)
+    API->>API: Verify Bearer JWT (401 if invalid)
+    API->>Redis: Token-bucket Lua check (per-IP & per-user) → 429 + Retry-After if empty
     API->>Redis: SET idempotency:{userId}:{key} NX EX 30 (heartbeat lease)
     API->>Redis: EVALSHA reserve_stock.lua (Redis TIME clock)
-    alt Stock == 0 or User Already Reserved
+    alt Same idempotency key already reserved
+        Redis-->>API: EXISTING (original orderId, no second DECR)
+        API-->>User: 202 Accepted (same orderId)
+    else Stock == 0 or User Already Reserved
         Redis-->>API: SOLD_OUT / ALREADY_RESERVED
         API-->>User: 409 Conflict (Immediate)
     else Stock > 0
         Redis-->>API: RESERVED (DECR stock + SET hold + ZADD holds:expiry + XADD OrderReserved)
+        API->>Redis: PUBLISH order:events (order:reserved)
         API-->>User: 202 Accepted (orderId, holdExpiresAt) + WS order:reserved
     end
 
@@ -72,11 +90,14 @@ sequenceDiagram
     alt User Pays Within Hold TTL
         User->>API: POST /api/orders/:id/pay (Bearer JWT)
         API->>Redis: EVALSHA claim_hold.lua (verify owner + expiry, DEL hold, ZREM, XADD OrderConfirmed)
+        API->>Redis: PUBLISH order:events (order:confirmed)
         API-->>User: 200 OK (CONFIRMED) + WS order:confirmed
     else Hold Expires (Timeout)
         Workers->>Redis: ZRANGEBYSCORE holds:expiry 0 now → reclaim_hold.lua
         Workers->>Redis: INCR stock + SREM buyer + XADD OrderExpired
-        Workers-->>User: WS order:expired
+        Workers->>Redis: PUBLISH order:events (order:expired)
+        Redis-->>API: Pub/Sub message → socketService
+        API-->>User: WS order:expired (room:user_{id})
     end
 ```
 

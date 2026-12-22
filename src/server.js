@@ -3,11 +3,12 @@
  *
  * Startup sequence:
  *   1. Validate env (Zod — exits on bad config)
- *   2. Load reserve_stock.lua into Redis (SCRIPT LOAD → EVALSHA)
- *   3. Create Redis Stream consumer groups
- *   4. Attach Socket.io + Redis Adapter (cross-replica push)
- *   5. Mount all API routes
- *   6. Mount Scalar interactive docs at /docs
+ *   2. Apply sql/init.sql (idempotent schema)
+ *   3. Load all Lua scripts into Redis (SCRIPT LOAD → EVALSHA):
+ *      reserve_stock, claim_hold, reclaim_hold, token_bucket
+ *   4. Create Redis Stream consumer group
+ *   5. Attach Socket.io + Redis Adapter + order:events Pub/Sub bridge
+ *   6. Optionally fork workers (EMBED_WORKERS=true)
  *   7. Listen
  */
 

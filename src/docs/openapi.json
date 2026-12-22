@@ -297,7 +297,7 @@
         },
         "responses": {
           "202": {
-            "description": "Stock reserved — complete payment within 10 minutes",
+            "description": "Stock reserved — complete payment before holdExpiresAt (default 10 minutes, per-item holdTtlSeconds)",
             "content": {
               "application/json": {
                 "schema": {

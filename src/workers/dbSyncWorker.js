@@ -36,10 +36,11 @@ function parseFields(fields) {
 }
 
 function toRecord(fields, streamId) {
-  const { event, orderId, userId, itemId, amountCents, idempotencyKey, timestamp } = fields;
+  const { event, orderId, userId, itemId, amountCents, idempotencyKey, timestamp, expireAt } = fields;
 
+  // expireAt carries the per-item hold TTL; entries written before it existed fall back to the global TTL
   const holdExpiresAt = event === 'OrderReserved'
-    ? new Date(Number(timestamp) + env.HOLD_TTL_SECONDS * 1000).toISOString()
+    ? new Date(expireAt ? Number(expireAt) : Number(timestamp) + env.HOLD_TTL_SECONDS * 1000).toISOString()
     : null;
 
   const statusMap = {
