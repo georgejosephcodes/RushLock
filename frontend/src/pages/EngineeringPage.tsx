@@ -58,6 +58,54 @@ const TOPICS = [
       'The second layer is inside the script. If the API crashes after reserving but before saving its answer, the script still finds the original order for that key.',
     ],
   },
+  {
+    title: 'Dual token-bucket rate limiting',
+    source: 'Tested. Test 11 checks that 429 responses include Retry-After.',
+    body: [
+      'Every checkout and payment passes two Redis token buckets before touching stock: one per IP and one per buyer. Refilling continuously from elapsed time avoids the edge bursts of fixed-window counters.',
+      'The same Lua script protects the Admin login (5 attempts, then 1 every 5 seconds) and public demo creation (5 runs, then 1 every 10 seconds). Empty buckets return 429 with Retry-After.',
+    ],
+  },
+  {
+    title: 'Signed buyer tokens and a 1-item cap',
+    source: 'Tested. Test 10 checks JWT verification and blocks a repeat buyer with a new key.',
+    body: [
+      'When JWT_SECRET is set (required in production), every buyer needs an HS256 JWT verified with constant-time signature comparison via Node’s built-in crypto module—no external JWT library.',
+      'Each item keeps a Redis set of current buyers. The reservation script checks that set before decrementing stock, so one buyer cannot reserve a second unit with a new idempotency key. Expiry removes them so they can try again.',
+    ],
+  },
+  {
+    title: 'One clock inside Redis and a 1-hour failsafe TTL',
+    source: 'Tested. Tests 5 and 11 verify hold deadlines and token-bucket refills.',
+    body: [
+      'Reservation, payment, reclaim and rate limiting all read Redis TIME instead of Node’s Date.now(). Separate API instances with drifted clocks still agree on when a hold expires or when a bucket refills.',
+      'Each hold key outlives its deadline by one hour (holdTtl + 3600). If the reclaim worker restarts or falls behind, it can still read which item and buyer to restore.',
+    ],
+  },
+  {
+    title: 'Safe admin stock edits and deletion',
+    source: 'Tested. Tests 14 and 15 check deletion cleanup and concurrent stock edits.',
+    body: [
+      'Updating an item’s total units takes a PostgreSQL FOR UPDATE row lock and changes Redis by the difference, not an absolute number. Concurrent checkouts stay counted, and the script refuses to go below zero.',
+      'Deleting an item atomically removes its holds, metadata and buyer set, then deletes its stream entries. The sync worker skips orders for deleted items so one foreign key mismatch never stalls a batch.',
+    ],
+  },
+  {
+    title: 'Embedded workers and clean shutdown',
+    source: 'Tested. Test 12 sends SIGTERM and checks that embedded workers drain and exit cleanly.',
+    body: [
+      'Locally, Docker Compose runs the API and both workers as separate containers. On single-service hosting like Render, EMBED_WORKERS=true forks the sync and reclaim workers as child processes of server.js.',
+      'On SIGTERM, the API stops accepting new requests, signals both workers and waits for the sync worker to flush its remaining buffer to PostgreSQL before exiting.',
+    ],
+  },
+  {
+    title: 'Isolated public demo mode',
+    source: 'Tested. Test 16 checks single-burst limits, zero overselling and token scope.',
+    body: [
+      'With DEMO_MODE=true, visitors can launch real concurrent bursts without exposing the main endpoints. Each run creates its own item and a short-lived token scoped strictly to that item and buyer prefix.',
+      'The server sends the burst over loopback and streams results as NDJSON, capped at one burst per run with limits on units (1–100), buyers (1–200), concurrency (1–100), hold time (5–600s) and new runs per IP.',
+    ],
+  },
 ];
 
 export function EngineeringPage() {
@@ -127,8 +175,8 @@ export function EngineeringPage() {
           </table>
         </div>
         <p className="muted small">
-          The README calls the fourth column p95. The benchmark script reads the 97.5th percentile, so this page uses that
-          name.
+          The benchmark script reads Autocannon’s p97_5 and logs it as p95, so this page and the README both use the exact
+          p97.5 name.
         </p>
       </section>
 

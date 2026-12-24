@@ -238,6 +238,33 @@
   vector-effect: non-scaling-stroke;
 }
 
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 44rem;
+}
+
+.table th,
+.table td {
+  padding: 0.625rem 1rem 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.table tbody th {
+  white-space: nowrap;
+}
+
 @media (max-width: 75rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

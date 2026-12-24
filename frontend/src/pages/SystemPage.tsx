@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { Legend } from '../components/Legend';
 import { count } from '../lib/format';
 import { useStore } from '../lib/store';
-import { flows, links, parts, type Part } from '../lib/system';
+import { flows, links, parts, scripts, type Part } from '../lib/system';
 import { redisStock, telemetry } from '../lib/telemetry';
 import styles from './SystemPage.module.css';
 
@@ -86,7 +86,44 @@ export function SystemPage() {
       </section>
 
       <Lifecycle />
+      <Scripts />
     </div>
+  );
+}
+
+function Scripts() {
+  return (
+    <section aria-labelledby="scripts-title">
+      <h2 id="scripts-title">Atomic Redis Lua scripts</h2>
+      <p className={`muted ${styles.flowText}`}>
+        All six scripts are loaded into Redis on startup via <code>SCRIPT LOAD</code> and executed with{' '}
+        <code>EVALSHA</code> (reloading automatically on <code>NOSCRIPT</code>).
+      </p>
+      <div className={styles.scroll} tabIndex={0} role="region" aria-label="Redis Lua scripts">
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col">Script</th>
+              <th scope="col">Used for</th>
+              <th scope="col">Clock</th>
+              <th scope="col">What it guarantees atomically</th>
+            </tr>
+          </thead>
+          <tbody>
+            {scripts.map((script) => (
+              <tr key={script.file}>
+                <th scope="row">
+                  <code>{script.file}</code>
+                </th>
+                <td>{script.purpose}</td>
+                <td>{script.clock}</td>
+                <td>{script.guarantees}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
