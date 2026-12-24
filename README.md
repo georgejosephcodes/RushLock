@@ -20,7 +20,7 @@ flowchart TD
     subgraph Ingest["Synchronous Ingest Path (Redis In-Memory)"]
         direction TB
         MW["JWT Auth → Token-Bucket Rate Limit (IP + User) → Idempotency Lease (SET NX)"]
-        LUA["reserve_stock.lua (Redis TIME · 1/User Cap · GET/DECR · SET hold · ZADD holds:expiry · XADD OrderReserved)"]
+        LUA["reserve_stock.lua (Idempotency Check · 1/User Cap · GET/DECR · SADD buyer · Redis TIME · SET hold · ZADD holds:expiry · XADD OrderReserved · SET reservation)"]
         CLAIM["claim_hold.lua (verify owner + deadline · DEL hold · ZREM · XADD OrderConfirmed)"]
         MW --> LUA
     end
@@ -46,7 +46,7 @@ flowchart TD
 
     R202 -->|"PUBLISH order:events"| PS["Redis Pub/Sub order:events"]
     R200 -->|"PUBLISH order:events"| PS
-    AR -->|"PUBLISH order:expired"| PS
+    AR -->|"PUBLISH order:events (order:expired)"| PS
     PS --> SIO["socketService (Socket.IO + Redis adapter)"]
     SIO -->|"emit to room:user_{id}"| C
 
@@ -72,29 +72,29 @@ sequenceDiagram
     API->>Redis: Token-bucket Lua check (per-IP & per-user) → 429 + Retry-After if empty
     API->>Redis: SET idempotency:{userId}:{key} NX EX 30 (heartbeat lease)
     API->>Redis: EVALSHA reserve_stock.lua (Redis TIME clock)
-    alt Same idempotency key already reserved
+    alt Same idempotency key already reserved (API crash before HTTP cache)
         Redis-->>API: EXISTING (original orderId, no second DECR)
         API-->>User: 202 Accepted (same orderId)
     else Stock == 0 or User Already Reserved
         Redis-->>API: SOLD_OUT / ALREADY_RESERVED
         API-->>User: 409 Conflict (Immediate)
     else Stock > 0
-        Redis-->>API: RESERVED (DECR stock + SET hold + ZADD holds:expiry + XADD OrderReserved)
+        Redis-->>API: RESERVED (DECR stock + SADD buyer + SET hold + ZADD holds:expiry + XADD OrderReserved + SET reservation)
         API->>Redis: PUBLISH order:events (order:reserved)
         API-->>User: 202 Accepted (orderId, holdExpiresAt) + WS order:reserved
     end
 
     Workers->>Redis: XREADGROUP dbSyncers (50 rows or 500ms)
-    Workers->>DB: Bulk ON CONFLICT (id) DO UPDATE
+    Workers->>DB: Bulk ON CONFLICT (id) DO UPDATE (skips deleted items)
 
     alt User Pays Within Hold TTL
-        User->>API: POST /api/orders/:id/pay (Bearer JWT)
+        User->>API: POST /api/orders/:id/pay (Bearer JWT, no idempotency key needed)
         API->>Redis: EVALSHA claim_hold.lua (verify owner + expiry, DEL hold, ZREM, XADD OrderConfirmed)
         API->>Redis: PUBLISH order:events (order:confirmed)
         API-->>User: 200 OK (CONFIRMED) + WS order:confirmed
     else Hold Expires (Timeout)
         Workers->>Redis: ZRANGEBYSCORE holds:expiry 0 now → reclaim_hold.lua
-        Workers->>Redis: INCR stock + SREM buyer + XADD OrderExpired
+        Workers->>Redis: DEL hold + ZREM holds:expiry + INCR stock + SREM buyer + XADD OrderExpired
         Workers->>Redis: PUBLISH order:events (order:expired)
         Redis-->>API: Pub/Sub message → socketService
         API-->>User: WS order:expired (room:user_{id})
@@ -120,16 +120,18 @@ Measured locally on the Docker Compose stack (`app` + `db-sync-worker` + `reclai
 | Metric | Measured Result |
 |---|---|
 | Ingest throughput (`docker compose` single `app`) | **3,334 req/s** avg (**4,979 req/s** peak, `3.03s` total) |
-| Latency p50 / p95 / p99 | **39 ms / 53 ms / 170 ms** |
-| Host single-process benchmark (`node src/server.js`) | **5,000 req/s** (`p50 31 ms`, `p95 71 ms`, `p99 73 ms`) |
+| Latency p50 / p97.5 / p99 | **39 ms / 53 ms / 170 ms** |
+| Host single-process benchmark (`node src/server.js`) | **5,000 req/s** (`p50 31 ms`, `p97.5 71 ms`, `p99 73 ms`) |
 | Orders created (`2xx`) | **100 / 100** |
 | Rejected (`4xx SOLD_OUT`) | **9,900 / 10,000** |
 | Server errors (`5xx`) | **0** |
 | Oversold units (`npm run verify`) | **0** (`redis_stock (0) + active_orders (100) = 100`, 0 duplicate keys) |
 | PostgreSQL active connections (`pg_stat_activity`) | **3** |
-| Integration test suite (`npm test`) | **14 / 14 passed** |
+| Integration test suite (`npm test`) | **16 tests in suite** (14 / 14 passed before admin stock edit & demo mode tests were added) |
 
-> **Why single API server instead of Nginx + multi-replica locally?** We benchmarked both side-by-side (`10,000` requests, `200` connections): Nginx + 2 containers delivered `5,002 req/s` (`p95 98 ms`, `p99 245 ms`), whereas a single Node process delivered `5,000 req/s` with **>3x lower tail latency** (`p95 71 ms`, `p99 73 ms`) and aligns directly with Render + Redis KV + Neon DB deployment (`EMBED_WORKERS=true`).
+> **Latency percentile note:** `backend/benchmark/load-test.js` reads Autocannon's `p97_5` (97.5th percentile) and prints it labeled `p95`, so this README and the Engineering page use the exact `p97.5` name.
+>
+> **Why single API server instead of Nginx + multi-replica locally?** We benchmarked both side-by-side (`10,000` requests, `200` connections): Nginx + 2 containers delivered `5,002 req/s` (`p97.5 98 ms`, `p99 245 ms`), whereas a single Node process delivered `5,000 req/s` with **>3x lower tail latency** (`p97.5 71 ms`, `p99 73 ms`) and aligns directly with Render + Redis KV + Neon DB deployment (`EMBED_WORKERS=true`).
 
 ---
 
@@ -137,13 +139,14 @@ Measured locally on the Docker Compose stack (`app` + `db-sync-worker` + `reclai
 
 | Layer | Technology |
 |---|---|
+| Frontend | React + TypeScript + Vite |
 | API | Node.js + Express |
 | In-Memory Core | Redis 7 — Lua scripts + Streams + Sorted Sets + Pub/Sub |
 | Real-Time | Socket.IO + `@socket.io/redis-adapter` |
 | Database | PostgreSQL 16 (or Neon DB in production) |
 | Validation | Zod |
 | Load Testing | Autocannon |
-| Infrastructure | Docker Compose (5 services locally) / Render Blueprint (`render.yaml`, `EMBED_WORKERS=true`) |
+| Infrastructure | Docker Compose (5 services locally) / Render Blueprint (`render.yaml`, `EMBED_WORKERS=true`, `DEMO_MODE=true`) + Vercel (`frontend/vercel.json`) |
 
 ---
 
@@ -171,7 +174,7 @@ docker compose up -d --build
 cd frontend && npm install && npm run dev
 ```
 
-**Visit `http://localhost:5173`** — live operations, concurrency simulator and system map. The Admin page edits stock and deletes items, simulations and their orders. It asks for `SECURITY_CODE` from `backend/.env` (default `test-admin`; change it before exposing the API). See [frontend/README.md](frontend/README.md).
+**Visit `http://localhost:5173`** — live operations, concurrency simulator, reservation script walkthrough, system map and engineering page. The Admin page edits stock and deletes items, simulations and their orders. It asks for `SECURITY_CODE` from `backend/.env` (optional with no built-in default — unset disables the Admin page, and `backend/.env.example` uses `enter-your-code`; change it before exposing the API). See [frontend/README.md](frontend/README.md).
 
 ---
 
@@ -222,11 +225,11 @@ ITEM_ID="$ITEM_ID" TOTAL_STOCK=100 npm run verify
 X-Idempotency-Key: <client-generated-uuid>
 ```
 
-**WebSocket events** (Socket.IO):
+**WebSocket events** (Socket.IO — authenticates via `auth.token` / Bearer JWT when `JWT_SECRET` is set; accepts demo tokens for that run's buyers):
 ```js
 socket.emit('subscribe', { userId: 'usr_xxx' })
 // Receives:
-// order:reserved  → { orderId, expiresAt }
+// order:reserved  → { orderId, itemId, expiresAt }
 // order:confirmed → { orderId, confirmedAt }
 // order:expired   → { orderId, reason }
 ```
@@ -236,16 +239,16 @@ socket.emit('subscribe', { userId: 'usr_xxx' })
 ## Key Engineering Decisions
 
 **1. Synchronous holds inside `reserve_stock.lua` + Redis `TIME` clock**
-Creating `hold:{orderId}` and `holds:expiry` inside the same Lua transaction as stock decrement eliminates the race where an immediate `/pay` right after `202` could hit `410`. Using `redis.call('TIME')` inside all Lua scripts avoids Node clock skew.
+Creating `hold:{orderId}` and `holds:expiry` inside the same Lua transaction as stock decrement eliminates the race where an immediate `/pay` right after `202` could hit `410`. The hold key TTL exceeds the deadline by 1 hour (`holdTtl + 3600`) so a late reclaim still knows which item to restock, and using `redis.call('TIME')` inside all Lua scripts avoids Node clock skew.
 
 **2. Sorted set (`holds:expiry`) for expiry, not keyspace notifications**
 Redis keyspace notifications drop events on reconnect. Polling `holds:expiry` every 2s via `autoReclaimWorker` is durable — expired holds stay until `reclaim_hold.lua` atomically increments stock and removes the buyer from `item:{itemId}:buyers`.
 
 **3. Write-Behind batching + `XAUTOCLAIM` crash recovery**
-`dbSyncWorker` flushes on 50 records **or** 500ms elapsed using idempotent `ON CONFLICT (id) DO UPDATE` with batch deduplication, capping `pg` pool connections (`max: 10`) and reclaiming stuck PEL entries via `XAUTOCLAIM`.
+`dbSyncWorker` flushes on 50 records **or** 500ms elapsed using idempotent `ON CONFLICT (id) DO UPDATE` with batch deduplication (skipping orders for items deleted by an admin), capping `pg` pool connections (`max: 10`) and reclaiming stuck PEL entries via `XAUTOCLAIM`.
 
-**4. Single-service Render deployment (`EMBED_WORKERS=true`)**
-For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js` forks `dbSyncWorker` and `autoReclaimWorker` as child processes and waits for clean drain on `SIGTERM`. `DEMO_MODE=true` lets visitors run the simulator: each run gets its own item and a token that works only for that item, with caps on units, buyers and runs per IP.
+**4. Single-service Render deployment (`EMBED_WORKERS=true`) + Vercel frontend**
+For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js` forks `dbSyncWorker` and `autoReclaimWorker` as child processes and waits for clean drain on `SIGTERM`. `CORS_ORIGIN` allows the Vercel frontend (`frontend/vercel.json`). `DEMO_MODE=true` lets visitors run the simulator: each run gets its own item and a token that works only for that item (capped at 1–100 units, 1–200 buyers, 1–100 concurrency, 5–600s hold, one burst per run, and rate-limited per IP).
 
 ---
 
@@ -256,19 +259,21 @@ backend/
 ├── src/
 │   ├── server.js                ← Entry point (+ optional EMBED_WORKERS)
 │   ├── config/                  ← env, redis, db singletons
-│   ├── routes/                  ← checkout, payment, items, metrics, admin
-│   ├── controllers/             ← checkout, payment, items, admin, security
-│   ├── middleware/              ← auth (JWT), admin, adminSession, idempotency, rateLimiter
-│   ├── services/                ← redisService, streamService, syncService, cleanupService, socketService
+│   ├── routes/                  ← checkout, payment, items, metrics, admin, demo
+│   ├── controllers/             ← checkout, payment, items, admin, security, demo
+│   ├── middleware/              ← auth (JWT), admin, adminSession, cors, idempotency, rateLimiter
+│   ├── services/                ← redisService, streamService, syncService, stockService, cleanupService, socketService
 │   ├── workers/                 ← autoReclaimWorker, dbSyncWorker
-│   └── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua
+│   └── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua, adjust_stock.lua
 ├── benchmark/                   ← Autocannon 10k requests, zero-oversell assertion
 ├── tests/rushlock.test.js       ← 16 Jest integration tests
 ├── sql/init.sql                 ← PostgreSQL schema
 └── Dockerfile
 frontend/
 ├── src/                         ← React app (pages, components, lib)
-└── dev/checkoutRelay.ts         ← Development-only relay for concurrent simulations
+├── dev/checkoutRelay.ts         ← Development-only relay for concurrent simulations
+├── vercel.json                  ← SPA rewrite config for Vercel
+└── README.md                    ← Frontend setup, simulator & hosting docs
 docker-compose.yml               ← Local stack
 render.yaml                      ← Render single-service + KV blueprint
 ```
