@@ -71,6 +71,19 @@ function extractBearer(authHeader) {
 }
 
 /**
+ * Buyer that a verified token may act as, or null.
+ * A demo token covers every simulated buyer of one run: its `sub` is their shared ID prefix,
+ * and the request names the buyer.
+ */
+function buyerOf(payload, requestedId) {
+  const sub = payload?.sub || payload?.userId;
+  if (!sub || typeof sub !== 'string') return null;
+  if (!payload.demoItemId) return sub.slice(0, 64);
+  const allowed = typeof requestedId === 'string' && requestedId.length <= 64 && requestedId.startsWith(sub);
+  return allowed ? requestedId : null;
+}
+
+/**
  * Express middleware enforcing Bearer JWT auth.
  * Falls back to `x-dev-user-id` only in development/test when JWT_SECRET is unset.
  */
@@ -79,11 +92,12 @@ function requireAuth(req, res, next) {
 
   if (token) {
     const payload = verifyJwt(token, env.JWT_SECRET);
-    const sub     = payload?.sub || payload?.userId;
-    if (!sub || typeof sub !== 'string') {
+    const userId  = buyerOf(payload, req.headers['x-dev-user-id']);
+    if (!userId) {
       return res.status(401).json({ error: 'Invalid or expired Bearer token' });
     }
-    req.userId = sub.slice(0, 64);
+    req.userId     = userId;
+    req.demoItemId = payload.demoItemId;
     return next();
   }
 
@@ -106,4 +120,4 @@ function getUserId(req) {
   return String(req.headers['x-dev-user-id'] || 'dev_user_001').slice(0, 64);
 }
 
-module.exports = { signJwt, verifyJwt, extractBearer, requireAuth, getUserId };
+module.exports = { signJwt, verifyJwt, extractBearer, buyerOf, requireAuth, getUserId };

@@ -35,7 +35,9 @@ function securityReport(_req, res) {
       id:     'admin',
       title:  'Who can create items',
       state:  env.ADMIN_TOKEN ? 'ok' : 'warn',
-      now:    env.ADMIN_TOKEN ? 'Creating items needs the admin token.' : 'Anyone who can reach the API can create items.',
+      now:    env.ADMIN_TOKEN
+        ? `Creating items needs the admin token.${env.DEMO_MODE === 'true' ? ' Demo mode also lets visitors create simulated items, a few per minute.' : ''}`
+        : 'Anyone who can reach the API can create items.',
       how:    'The token is compared in constant time. In production the server does not start without one.',
       action: env.ADMIN_TOKEN ? null : 'Set ADMIN_TOKEN before you expose this API.',
       file:   'backend/src/middleware/admin.js',

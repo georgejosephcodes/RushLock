@@ -1,11 +1,13 @@
 services:
   - type: keyvalue
-    name: flashdrop-kv
+    name: rushlock-kv
     plan: free
+    # Stock, holds and streams are data, not cache, so Redis must never evict them.
+    maxmemoryPolicy: noeviction
     ipAllowList: []
 
   - type: web
-    name: flashdrop
+    name: rushlock
     runtime: node
     rootDir: backend
     plan: free
@@ -15,8 +17,14 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: INSTANCE_ID
+        value: render
       - key: EMBED_WORKERS
         value: "true"
+      - key: DEMO_MODE
+        value: "true"
+      - key: RATE_LIMIT_PER_SECOND
+        value: "100"
       - key: ADMIN_TOKEN
         generateValue: true
       - key: JWT_SECRET
@@ -26,8 +34,10 @@ services:
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: flashdrop-kv
+          name: rushlock-kv
           property: connectionString
       - key: DATABASE_URL
         sync: false
-
+      # The Vercel address, for example https://rushlock.vercel.app
+      - key: CORS_ORIGIN
+        sync: false

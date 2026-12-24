@@ -3,17 +3,23 @@ import type { Buyer, Item } from './api';
 import { report } from './feed';
 import { plural } from './format';
 import { applyLines, patchOrder, payable, pickShare, type Lane, type RelayLine, type Run } from './run';
-import { onOrderEvent, watch } from './socket';
+import { connect, onOrderEvent, watch } from './socket';
 import { createStore } from './store';
 import { poll } from './telemetry';
 
 /** Marks items made by the simulator, so the admin page can find them. */
 export const SIMULATED = 'Created by the RushLock simulator.';
 
+/** Builds have no relay and no x-dev-user-id fallback, so they use the API's demo endpoints (DEMO_MODE). */
+export const DEMO = !import.meta.env.DEV;
+
+/** Enforced by backend/src/controllers/demo.controller.js, so keep them equal. */
+const DEMO_LIMITS = { units: 100, buyers: 200, concurrency: 100 };
+
 export const LIMITS = {
-  units: { min: 1, max: 500 },
-  buyers: { min: 1, max: 500 },
-  concurrency: { min: 1, max: 200 },
+  units: { min: 1, max: DEMO ? DEMO_LIMITS.units : 500 },
+  buyers: { min: 1, max: DEMO ? DEMO_LIMITS.buyers : 500 },
+  concurrency: { min: 1, max: DEMO ? DEMO_LIMITS.concurrency : 200 },
   hold: { min: 5, max: 600 },
   payFail: { min: 0, max: 100 },
 };
@@ -40,6 +46,8 @@ export type TokenBuyer = Buyer & { token: string };
 export const tokenBuyer = createStore<TokenBuyer | null>(null);
 
 let cancel: AbortController | null = null;
+/** Covers every buyer of the current demo run. */
+let demoToken: string | undefined;
 /** The push often arrives before the HTTP answer that names the order. */
 const earlyPushes = new Map<string, number>();
 
@@ -96,13 +104,13 @@ function receive(id: string, lines: RelayLine[]) {
 
 async function sendBurst(run: Run, concurrency: number, signal: AbortSignal) {
   const buyers = run.lanes.map(({ userId, key }) => ({ userId, key }));
-  const response = await fetch('/__sim/checkout', {
+  const response = await fetch(demoToken ? `${api.API_ORIGIN}/api/demo/checkout` : '/__sim/checkout', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(demoToken && { Authorization: `Bearer ${demoToken}` }) },
     body: JSON.stringify({ itemId: run.itemId, concurrency, buyers }),
     signal,
   });
-  if (!response.ok || !response.body) throw new Error('The development relay did not accept the run.');
+  if (!response.ok || !response.body) throw new Error('The run was not accepted.');
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = '';
   for (;;) {
@@ -122,6 +130,15 @@ async function sendOne(run: Run, buyer: Buyer) {
   receive(run.id, [{ n: 0, sentAt: 0 }]);
   const { status, body } = await api.checkout(buyer, run.itemId, run.lanes[0].key);
   receive(run.id, [{ n: 0, ms: performance.now() - sent, status, body }]);
+}
+
+async function startDemo({ units, hold }: Config): Promise<{ id: string; token: string; item: Item } | string> {
+  const { status, body } = await api.createDemoRun(units, hold);
+  if (status === 201 && body) return body;
+  if (status === 429) return 'Too many runs in a short time. Wait ten seconds, then try again.';
+  if (status === 404) return 'Demo mode is off on this API. Set DEMO_MODE=true and restart it.';
+  if (status === 0 || status >= 500) return 'The API did not answer. A sleeping server needs up to a minute to start. Try again.';
+  return `The API refused the run (HTTP ${status}).`;
 }
 
 async function pickItem(settings: Config): Promise<Item | string> {
@@ -150,17 +167,21 @@ export async function launch() {
 }
 
 async function start(settings: Config, buyer: TokenBuyer | null): Promise<string> {
-  const item = await pickItem(settings);
+  const demo = DEMO && !buyer ? await startDemo(settings) : null;
+  if (typeof demo === 'string') return demo;
+  const item = demo ? demo.item : await pickItem(settings);
   if (typeof item === 'string') return item;
 
-  const id = randomId();
+  demoToken = demo?.token;
+  if (demo) await connect(demo.token);
+  const id = demo?.id ?? randomId();
   const total = buyer ? 1 : settings.buyers;
   const created: Run = {
     id,
     itemId: item.id,
     itemTitle: item.title,
     units: item.available_stock,
-    ownsItem: !settings.itemId,
+    ownsItem: demo !== null || !settings.itemId,
     changedAt: Date.now(),
     finished: false,
     lanes: Array.from({ length: total }, (_, n) => ({
@@ -198,7 +219,7 @@ export async function payFor(lane: Lane) {
   const update = (change: Partial<Lane>) => run.set(patchOrder(run.get()!, orderId, change, Date.now()));
   update({ order: 'paying', declined: false, message: undefined });
   const buyer = tokenBuyer.get();
-  const { status } = await api.pay(buyer?.userId === userId ? buyer : { userId }, orderId);
+  const { status } = await api.pay(buyer?.userId === userId ? buyer : { userId, token: demoToken }, orderId);
   if (status === 200) update({ order: 'confirmed', endedAt: Date.now() });
   else if (status === 410) update({ order: 'closed', message: 'Payment refused: the hold expired or was already used.' });
   else update({ order: 'held', message: `Payment did not go through (${status ? `HTTP ${status}` : 'no answer'}). Try again.` });

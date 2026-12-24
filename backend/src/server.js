@@ -31,12 +31,15 @@ const paymentRoutes  = require('./routes/payment.routes');
 const itemsRoutes    = require('./routes/items.routes');
 const metricsRoutes  = require('./routes/metrics.routes');
 const adminRoutes    = require('./routes/admin.routes');
+const demoRoutes     = require('./routes/demo.routes');
+const { cors }       = require('./middleware/cors');
 
 // ── App & HTTP server ────────────────────────────────────────────────────────
 const app    = express();
 const server = http.createServer(app);
 
 app.set('trust proxy', 1);
+app.use(cors);
 app.use(express.json());
 
 // ── Root redirect & health check ─────────────────────────────────────────────
@@ -52,6 +55,7 @@ app.use('/api/orders',          paymentRoutes);
 app.use('/api/items',           itemsRoutes);
 app.use('/api/metrics',         metricsRoutes);
 app.use('/api/admin',           adminRoutes);
+if (env.DEMO_MODE === 'true') app.use('/api/demo', demoRoutes);
 
 const workers = [];
 

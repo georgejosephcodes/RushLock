@@ -1,3 +1,6 @@
+/** Empty when the frontend and the API share one origin, as in development. */
+export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN ?? '').replace(/\/+$/, '');
+
 export type Item = {
   id: string;
   title: string;
@@ -23,7 +26,7 @@ export type Answer<T> = { status: number; body: T | null };
 export async function call<T>(path: string, init: RequestInit = {}): Promise<Answer<T>> {
   try {
     // 20 s covers a cold start on a sleeping host.
-    const response = await fetch(path, { cache: 'no-store', ...init, signal: AbortSignal.timeout(20_000) });
+    const response = await fetch(API_ORIGIN + path, { cache: 'no-store', ...init, signal: AbortSignal.timeout(20_000) });
     const text = await response.text();
     try {
       return { status: response.status, body: JSON.parse(text) as T };
@@ -37,8 +40,11 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<Ans
 
 export type Buyer = { userId: string; token?: string };
 
-const authHeaders = ({ userId, token }: Buyer): Record<string, string> =>
-  token ? { Authorization: `Bearer ${token}` } : { 'x-dev-user-id': userId };
+/** The API reads x-dev-user-id only in development or next to a demo token, which covers many buyers. */
+const authHeaders = ({ userId, token }: Buyer): Record<string, string> => ({
+  'x-dev-user-id': userId,
+  ...(token && { Authorization: `Bearer ${token}` }),
+});
 
 export const checkout = (buyer: Buyer, itemId: string, key: string) =>
   call<Record<string, unknown>>('/api/orders/checkout', {
@@ -49,6 +55,14 @@ export const checkout = (buyer: Buyer, itemId: string, key: string) =>
 
 export const pay = (buyer: Buyer, orderId: string) =>
   call<{ confirmedAt?: string }>(`/api/orders/${orderId}/pay`, { method: 'POST', headers: authHeaders(buyer) });
+
+/** A public demo's run: its own item, and a token for buyers named `sim-<id>-…`. */
+export const createDemoRun = (units: number, hold: number) =>
+  call<{ id: string; token: string; item: Item }>('/api/demo/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ units, hold }),
+  });
 
 export const createItem = (title: string, description: string, totalStock: number, holdTtlSeconds: number) =>
   call<Item>('/api/items', {

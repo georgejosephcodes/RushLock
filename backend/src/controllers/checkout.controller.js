@@ -35,6 +35,10 @@ async function checkout(req, res) {
     const itemId = parsed.data.itemId;
     const userId = getUserId(req);
 
+    if (req.demoItemId && req.demoItemId !== itemId) {
+      return res.status(403).json({ error: 'A demo token can buy only the item of its own run.' });
+    }
+
     const rawIdempotencyKey = req.headers['x-idempotency-key'];
     const scopedKey         = `${userId}:${rawIdempotencyKey}`;
     const idempotencyKey    = scopedKey.length <= 128

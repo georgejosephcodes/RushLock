@@ -17,7 +17,17 @@ const envSchema = z.object({
   ADMIN_TOKEN:        z.string().min(1).optional(),
   JWT_SECRET:         z.string().min(1).optional(),
   SECURITY_CODE:      z.string().min(1).optional(),
+
+  DEMO_MODE:          z.string().default('false'),
+  CORS_ORIGIN:        z.string().default('').transform(s => s.replace(/\/+$/, '')),
 }).superRefine((data, ctx) => {
+  if (data.DEMO_MODE === 'true' && !data.JWT_SECRET) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['JWT_SECRET'],
+      message: 'JWT_SECRET is required when DEMO_MODE=true',
+    });
+  }
   if (data.NODE_ENV === 'production') {
     if (!data.ADMIN_TOKEN) {
       ctx.addIssue({

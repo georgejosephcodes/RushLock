@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router';
 import styles from './App.module.css';
 import { Icon, type IconName } from './components/Icon';
+import { DEMO } from './lib/simulator';
 import { socketState, type SocketState } from './lib/socket';
 import { useStore } from './lib/store';
 import { telemetry, useTelemetryPolling } from './lib/telemetry';
@@ -25,7 +26,7 @@ const SOCKET_TEXT: Record<SocketState, string> = {
   connecting: 'Connecting',
   connected: 'Connected',
   offline: 'Reconnecting',
-  unauthorized: 'Needs a token',
+  unauthorized: DEMO ? 'Starts with a run' : 'Needs a token',
 };
 
 function Status() {

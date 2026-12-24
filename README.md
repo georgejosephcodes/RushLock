@@ -180,7 +180,7 @@ cd frontend && npm install && npm run dev
 ```bash
 cd backend
 
-# 1. Run full integration suite (15 tests: races, idempotency, JWT, token bucket, XAUTOCLAIM, shutdown, admin)
+# 1. Run full integration suite (16 tests: races, idempotency, JWT, token bucket, XAUTOCLAIM, shutdown, admin, demo mode)
 npm test
 
 # 2. Seed a benchmark item (ensure RATE_LIMIT_PER_SECOND=10000 in .env for load testing)
@@ -213,6 +213,8 @@ ITEM_ID="$ITEM_ID" TOTAL_STOCK=100 npm run verify
 | `POST` | `/api/admin/items/delete` | Admin session | Permanently delete items with their orders, holds and stream entries |
 | `POST` | `/api/admin/items/:id/stock` | Admin session | Set an item's total units; held and sold units cannot be removed |
 | `GET` | `/api/admin/security` | Admin session | Protections and configuration of this instance, without secret values |
+| `POST` | `/api/demo/runs` | None, `DEMO_MODE=true` only | Create a simulated item and a token for its buyers |
+| `POST` | `/api/demo/checkout` | Demo token | Send the run's checkouts at once, streamed as NDJSON |
 | `GET` | `/health` | None | Instance health check (`/` redirects here) |
 
 **Required header on checkout:**
@@ -243,7 +245,7 @@ Redis keyspace notifications drop events on reconnect. Polling `holds:expiry` ev
 `dbSyncWorker` flushes on 50 records **or** 500ms elapsed using idempotent `ON CONFLICT (id) DO UPDATE` with batch deduplication, capping `pg` pool connections (`max: 10`) and reclaiming stuck PEL entries via `XAUTOCLAIM`.
 
 **4. Single-service Render deployment (`EMBED_WORKERS=true`)**
-For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js` forks `dbSyncWorker` and `autoReclaimWorker` as child processes and waits for clean drain on `SIGTERM`.
+For free-tier PaaS (Render web service + Redis KV + Neon PostgreSQL), `server.js` forks `dbSyncWorker` and `autoReclaimWorker` as child processes and waits for clean drain on `SIGTERM`. `DEMO_MODE=true` lets visitors run the simulator: each run gets its own item and a token that works only for that item, with caps on units, buyers and runs per IP.
 
 ---
 
@@ -261,7 +263,7 @@ backend/
 │   ├── workers/                 ← autoReclaimWorker, dbSyncWorker
 │   └── scripts/                 ← reserve_stock.lua, claim_hold.lua, reclaim_hold.lua, token_bucket.lua, delete_items.lua
 ├── benchmark/                   ← Autocannon 10k requests, zero-oversell assertion
-├── tests/rushlock.test.js       ← 14 Jest integration tests
+├── tests/rushlock.test.js       ← 16 Jest integration tests
 ├── sql/init.sql                 ← PostgreSQL schema
 └── Dockerfile
 frontend/

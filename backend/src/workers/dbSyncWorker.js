@@ -189,6 +189,8 @@ async function run() {
       }
     } catch (err) {
       console.error('[DBSync] Error:', err.message);
+      // Redis without persistence loses the group when it restarts.
+      if (err.message.includes('NOGROUP')) await initGroup(ackRedis).catch(() => {});
       await new Promise(r => setTimeout(r, 1000));
     }
   }

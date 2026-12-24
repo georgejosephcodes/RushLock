@@ -651,6 +651,64 @@ describe('RushLock Integration Tests', () => {
     expect(stdout).toContain('Shutdown complete');
   });
 
+  test('16. Demo run sends its burst once, never oversells, and its token opens nothing else', async () => {
+    const prevSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'demo-secret';
+    let appRedis;
+    let appPool;
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    jest.isolateModules(() => {
+      app.use('/api/demo', require('../src/routes/demo.routes'));
+      app.use('/api/orders/checkout', require('../src/routes/checkout.routes'));
+      app.use('/api/orders', require('../src/routes/payment.routes'));
+      appRedis = require('../src/config/redis').getRedisClient();
+      appPool  = require('../src/config/db').pool;
+    });
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const ip   = `test-${uuidv4()}`;
+    const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+      method:  'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, ...headers },
+      body:    JSON.stringify(body),
+    });
+
+    try {
+      expect((await post('/demo/runs', { units: 101, hold: 30 })).status).toBe(400);
+      const { id, token, item } = await (await post('/demo/runs', { units: 5, hold: 30 })).json();
+      const auth   = { authorization: `Bearer ${token}` };
+      const buyers = Array.from({ length: 60 }, (_, n) => ({ userId: `sim-${id}-${n}`, key: `k-${n}` }));
+
+      expect((await post('/demo/checkout', { concurrency: 50, buyers })).status).toBe(401);
+      const burst = await post('/demo/checkout', { concurrency: 50, buyers }, auth);
+      const lines = (await burst.text()).trim().split('\n').map(line => JSON.parse(line));
+      const answers = lines.filter(line => 'status' in line);
+      expect(answers.filter(a => a.status === 202)).toHaveLength(5);
+      expect(answers.filter(a => a.body?.status === 'SOLD_OUT')).toHaveLength(55);
+      expect(await redis.get(`item:${item.id}:stock`)).toBe('0');
+      expect((await post('/demo/checkout', { concurrency: 1, buyers }, auth)).status).toBe(409);
+
+      const winner = answers.find(a => a.status === 202);
+      const pay    = (userId) => post(`/orders/${winner.body.orderId}/pay`, {}, { ...auth, 'x-dev-user-id': userId });
+      expect((await pay('someone-else')).status).toBe(401);
+      expect((await pay(buyers[winner.n].userId)).status).toBe(200);
+
+      const other = await createTestItem({ totalStock: 1 });
+      const stray = await post('/orders/checkout', { itemId: other.id },
+        { ...auth, 'x-dev-user-id': `sim-${id}-x`, 'x-idempotency-key': uuidv4() });
+      expect(stray.status).toBe(403);
+      expect(await redis.get(`item:${other.id}:stock`)).toBe('1');
+    } finally {
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      await new Promise(resolve => server.close(resolve));
+      appRedis.disconnect();
+      await appPool.end();
+    }
+  });
+
   describe('Admin', () => {
     const code = 'right-code';
     let server;

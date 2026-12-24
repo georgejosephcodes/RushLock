@@ -15,7 +15,11 @@ async function rateLimiter(req, res, next) {
     const ip     = req.ip || req.socket.remoteAddress || 'unknown';
     const userId = getUserId(req);
 
-    const ipCheck = await consumeTokenBucket(`ratelimit:ip:${ip}`, IP_CAPACITY, IP_PER_SECOND);
+    // A demo burst reaches the API from this process (demo.controller.js), which caps it per run.
+    const ownBurst = req.demoItemId && !req.headers['x-forwarded-for'] && /^(::ffff:)?127\.0\.0\.1$/.test(ip);
+    const ipCheck  = ownBurst
+      ? { allowed: true }
+      : await consumeTokenBucket(`ratelimit:ip:${ip}`, IP_CAPACITY, IP_PER_SECOND);
     if (!ipCheck.allowed) {
       res.set('Retry-After', String(ipCheck.retryAfter));
       return res.status(429).json({

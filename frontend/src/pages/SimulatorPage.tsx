@@ -8,6 +8,7 @@ import { count, millis } from '../lib/format';
 import { tally, verify, type Run } from '../lib/run';
 import {
   config,
+  DEMO,
   launch,
   launchState,
   LIMITS,
@@ -25,7 +26,7 @@ import styles from './SimulatorPage.module.css';
 const PRESETS: { label: string; set: Partial<Config> }[] = [
   { label: 'Last unit', set: { units: 1, buyers: 50, concurrency: 50 } },
   { label: 'Busy drop', set: { units: 20, buyers: 200, concurrency: 100 } },
-  { label: 'Full burst', set: { units: 100, buyers: 500, concurrency: 200 } },
+  { label: 'Full burst', set: { units: 100, buyers: LIMITS.buyers.max, concurrency: LIMITS.concurrency.max } },
 ];
 
 export function SimulatorPage() {
@@ -67,9 +68,10 @@ function Controls() {
   const buyer = useStore(tokenBuyer);
   const update = (change: Partial<Config>) => config.set({ ...settings, ...change });
 
-  const chosen = items?.find((item) => item.id === settings.itemId);
-  // Only development builds have the relay and the x-dev-user-id fallback.
-  const blocked = !import.meta.env.DEV && !buyer;
+  // A demo run always gets its own item.
+  const demo = DEMO && !buyer;
+  const itemId = demo ? null : settings.itemId;
+  const chosen = items?.find((item) => item.id === itemId);
   const running = busy && run !== null && !run.finished;
 
   return (
@@ -78,7 +80,7 @@ function Controls() {
       aria-label="Simulation settings"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!blocked) void launch();
+        void launch();
       }}
     >
       <div className={styles.top}>
@@ -86,8 +88,8 @@ function Controls() {
           <label htmlFor="sim-item">Item</label>
           <select
             id="sim-item"
-            value={settings.itemId ?? ''}
-            disabled={busy}
+            value={itemId ?? ''}
+            disabled={busy || demo}
             onChange={(event) => update({ itemId: event.target.value || null })}
           >
             <option value="">Create a new item for this run</option>
@@ -118,7 +120,7 @@ function Controls() {
           label="Units in stock"
           {...LIMITS.units}
           value={chosen?.available_stock ?? settings.units}
-          disabled={busy || settings.itemId !== null}
+          disabled={busy || itemId !== null}
           onChange={(units) => update({ units })}
         />
         <NumberField
@@ -135,7 +137,7 @@ function Controls() {
           disabled={busy || buyer !== null}
           onChange={(concurrency) => update({ concurrency })}
         />
-        {!settings.itemId && (
+        {!itemId && (
           <NumberField
             label="Hold time"
             unit="seconds"
@@ -159,7 +161,7 @@ function Controls() {
               Stop
             </button>
           ) : (
-            <button type="submit" className="button primary" disabled={busy || blocked}>
+            <button type="submit" className="button primary" disabled={busy}>
               <Icon name="play" />
               {busy ? 'Preparing…' : 'Launch simulation'}
             </button>
@@ -173,10 +175,12 @@ function Controls() {
         </p>
       )}
       <p className="muted small">
-        {settings.itemId
+        {itemId
           ? 'An existing item keeps its current stock and its own hold time.'
-          : 'Each run adds an item to the database. You can delete old ones on the Admin page.'}
-        {socket !== 'connected' && ' Live events are not connected, so expiries will not appear on their own.'}
+          : demo
+            ? 'Each run gets its own item. The API server sends the requests, because a browser cannot open enough connections at once.'
+            : 'Each run adds an item to the database. You can delete old ones on the Admin page.'}
+        {socket !== 'connected' && !(demo && socket === 'unauthorized') && ' Live events are not connected, so expiries will not appear on their own.'}
       </p>
       <TokenEntry />
     </form>
@@ -197,7 +201,7 @@ function TokenEntry() {
           className="button compact"
           onClick={() => {
             tokenBuyer.set(null);
-            connect();
+            void connect();
           }}
         >
           Remove token
@@ -210,16 +214,16 @@ function TokenEntry() {
     const parsed = parseToken(value);
     if (!parsed) return setError('This is not a complete token. Copy all three parts, including the dots.');
     tokenBuyer.set(parsed);
-    connect(parsed.token);
+    void connect(parsed.token);
   };
 
   return (
-    <details className={styles.token} open={!import.meta.env.DEV}>
+    <details className={styles.token}>
       <summary>Use a buyer token instead</summary>
       <p className="muted small">
-        {import.meta.env.DEV
-          ? 'Needed when the API has a JWT_SECRET. The run then has one buyer.'
-          : 'This API accepts only signed buyer tokens, so a run has one buyer. Run RushLock locally to simulate a crowd.'}
+        {DEMO
+          ? 'Buy an existing item as one real buyer.'
+          : 'Needed when the API has a JWT_SECRET. The run then has one buyer.'}
       </p>
       <div>
         <input

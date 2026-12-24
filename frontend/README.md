@@ -12,8 +12,8 @@ Needs Node 20.19 or newer. Set `API_ORIGIN` to use another API, for example `API
 
 ## Simulator
 
-- A browser opens about six connections per host. In development, a small relay in the Vite server (`dev/checkoutRelay.ts`) sends the real checkout requests instead. Production builds do not contain it.
-- Simulated buyers use `x-dev-user-id`. The API accepts that header only when `JWT_SECRET` is unset and `NODE_ENV` is not `production`. With a buyer JWT, a run has one buyer.
+- A browser opens about six connections per host. In development, a small relay in the Vite server (`dev/checkoutRelay.ts`) sends the real checkout requests instead. Production builds use the API's own relay, `POST /api/demo/checkout`, which exists when `DEMO_MODE=true`.
+- Simulated buyers use `x-dev-user-id`. The API accepts that header only when `JWT_SECRET` is unset and `NODE_ENV` is not `production`. A demo run gets a token that covers all of its buyers and only its own item. With a buyer JWT, a run has one buyer.
 - For large bursts, set `RATE_LIMIT_PER_SECOND=10000` in the backend's `.env`.
 - "Payments that fail" is the share declined by "Pay for all". "Pay" on one buyer lets you complete or fail that payment. This page simulates the decline and sends nothing to the API, so the unit stays held until the buyer pays or the hold ends.
 - Each run with a new item adds a row to `items`. Delete old ones on the Admin page.
@@ -38,4 +38,6 @@ Lists items and simulations, changes their total units, and deletes them, one at
 
 ## Hosting
 
-The API sends no CORS headers on its HTTP routes. Serve `dist/` from the same origin as `/api`, `/health` and `/socket.io`, and send unknown paths to `index.html`.
+On Vercel, set the root directory to `frontend` and `VITE_API_ORIGIN` to the API's address. Set `CORS_ORIGIN` on the API to the Vercel address. `vercel.json` sends unknown paths to `index.html`. The build reads `../backend/src/scripts`, so keep "Include files outside the root directory" on.
+
+Without `VITE_API_ORIGIN`, serve `dist/` from the same origin as `/api`, `/health` and `/socket.io`.

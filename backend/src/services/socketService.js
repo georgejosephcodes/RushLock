@@ -8,7 +8,7 @@
 const { Server }                   = require('socket.io');
 const { createAdapter }            = require('@socket.io/redis-adapter');
 const { getRedisClient }           = require('../config/redis');
-const { verifyJwt, extractBearer } = require('../middleware/auth');
+const { verifyJwt, extractBearer, buyerOf } = require('../middleware/auth');
 const env                          = require('../config/env');
 
 function initSocket(httpServer) {
@@ -29,6 +29,10 @@ function initSocket(httpServer) {
 
     if (token) {
       const payload = verifyJwt(token, env.JWT_SECRET);
+      if (payload?.demoItemId) {
+        socket.demo = payload;
+        return next();
+      }
       const sub = payload?.sub || payload?.userId;
       if (!sub || typeof sub !== 'string') {
         return next(new Error('Unauthorized'));
@@ -51,7 +55,7 @@ function initSocket(httpServer) {
 
     socket.on('subscribe', (data) => {
       const requestedId = data && typeof data.userId === 'string' ? data.userId : null;
-      const targetId = socket.userId || requestedId;
+      const targetId = socket.demo ? buyerOf(socket.demo, requestedId) : socket.userId || requestedId;
 
       if (!targetId) {
         socket.emit('error', { message: 'Missing or invalid userId' });

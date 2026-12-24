@@ -5,7 +5,7 @@ import { TimeChart } from '../components/TimeChart';
 import { UnitBar } from '../components/UnitBar';
 import type { Item } from '../lib/api';
 import { clockTime, count, duration, plural } from '../lib/format';
-import { config, refusedHere } from '../lib/simulator';
+import { config, DEMO, refusedHere } from '../lib/simulator';
 import { useStore } from '../lib/store';
 import { pendingSync, redisStock, telemetry } from '../lib/telemetry';
 import styles from './OperationsPage.module.css';
@@ -142,16 +142,18 @@ function ItemTable({ items }: { items: Item[] | null }) {
                   <td>{item.available_stock === 0 ? 'Sold out' : count(item.available_stock)}</td>
                   <td>{count(item.total_stock)}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="button compact"
-                      onClick={() => {
-                        config.set({ ...config.get(), itemId: item.id });
-                        void navigate('/simulator');
-                      }}
-                    >
-                      Simulate<span className="visually-hidden"> buyers for {item.title}</span>
-                    </button>
+                    {!DEMO && (
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => {
+                          config.set({ ...config.get(), itemId: item.id });
+                          void navigate('/simulator');
+                        }}
+                      >
+                        Simulate<span className="visually-hidden"> buyers for {item.title}</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

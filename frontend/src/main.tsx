@@ -7,7 +7,7 @@ import './styles.css';
 import { App } from './App';
 import { connect } from './lib/socket';
 
-connect();
+void connect();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

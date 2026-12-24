@@ -38,47 +38,45 @@ async function listItems(_req, res) {
 }
 
 /**
- * POST /api/items  (admin seed endpoint — guarded by requireAdmin / x-admin-token)
- *
  * Inserts the item into Postgres AND seeds item:{id}:stock + item:{id}:meta in Redis.
  * Rolls back the PG row if Redis seeding fails.
  */
-async function createItem(req, res) {
-  let createdItemId = null;
+async function insertItem({ title, description, priceCents, totalStock, saleStartAt, holdTtlSeconds }) {
+  const { rows } = await query(
+    `INSERT INTO items (title, description, price_cents, total_stock, available_stock, sale_start_at)
+     VALUES ($1, $2, $3, $4, $4, $5)
+     RETURNING *`,
+    [title, description ?? null, priceCents, totalStock, saleStartAt]
+  );
+  const item = rows[0];
 
   try {
-    const parsed = createItemSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-    }
-
-    const { title, description, priceCents, totalStock, saleStartAt, holdTtlSeconds } = parsed.data;
-
-    const { rows } = await query(
-      `INSERT INTO items (title, description, price_cents, total_stock, available_stock, sale_start_at)
-       VALUES ($1, $2, $3, $4, $4, $5)
-       RETURNING *`,
-      [title, description ?? null, priceCents, totalStock, saleStartAt]
-    );
-
-    const item    = rows[0];
-    createdItemId = item.id;
-
     await seedItemStock(item.id, totalStock, {
       priceCents,
       saleStartAt,
       ...(holdTtlSeconds ? { holdTtlSeconds } : {}),
     });
-
-    return res.status(201).json(item);
-
   } catch (err) {
-    if (createdItemId) {
-      await query('DELETE FROM items WHERE id = $1', [createdItemId]).catch(() => {});
+    await query('DELETE FROM items WHERE id = $1', [item.id]).catch(() => {});
+    throw err;
+  }
+  return item;
+}
+
+/**
+ * POST /api/items  (admin seed endpoint — guarded by requireAdmin / x-admin-token)
+ */
+async function createItem(req, res) {
+  try {
+    const parsed = createItemSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
     }
+    return res.status(201).json(await insertItem(parsed.data));
+  } catch (err) {
     console.error('[Items] createItem error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
 
-module.exports = { listItems, createItem };
+module.exports = { listItems, createItem, insertItem };
