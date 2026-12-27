@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml/badge.svg)](https://github.com/georgejosephcodes/RushLock/actions/workflows/ci.yml)
 
-**Live API:** [flashdrop-fogw.onrender.com](https://flashdrop-fogw.onrender.com) *(Render free tier — allow ~15s cold wake on first load)*
+**Live Demo:** [rushlock.vercel.app](https://rushlock.vercel.app/) *(Render free-tier API — allow ~15s cold wake on first load)*
 
 > High-concurrency flash sale & ticket booking engine — built to handle the exact problem Ticketmaster, BookMyShow, and Nike SNKRS face: **10,000+ requests competing for 100 items at the exact same second without overselling or crashing the database.**
 
