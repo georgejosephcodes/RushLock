@@ -7,6 +7,7 @@ function cors(req, res, next) {
   if (req.headers.origin !== env.CORS_ORIGIN) return next();
 
   res.set('Access-Control-Allow-Origin', env.CORS_ORIGIN);
+  res.set('Access-Control-Expose-Headers', 'X-Request-Id, Retry-After');
   if (req.method !== 'OPTIONS') return next();
   res.set({
     'Access-Control-Allow-Methods': 'GET, POST',

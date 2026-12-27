@@ -20,7 +20,8 @@ const express           = require('express');
 const http              = require('http');
 
 const env                        = require('./config/env');
-const { query }                  = require('./config/db');
+const { query, pool }            = require('./config/db');
+const { getRedisClient }         = require('./config/redis');
 const { loadLuaScript }          = require('./services/redisService');
 const { initStream }             = require('./services/streamService');
 const { initSocket }             = require('./services/socketService');
@@ -33,20 +34,61 @@ const metricsRoutes  = require('./routes/metrics.routes');
 const adminRoutes    = require('./routes/admin.routes');
 const demoRoutes     = require('./routes/demo.routes');
 const { cors }       = require('./middleware/cors');
+const {
+  securityHeaders,
+  requestContext,
+  errorHandler,
+} = require('./middleware/requestContext');
 
 // ── App & HTTP server ────────────────────────────────────────────────────────
 const app    = express();
 const server = http.createServer(app);
 
-app.set('trust proxy', 1);
-app.use(cors);
-app.use(express.json());
+// Keep-alive timeouts aligned with reverse proxies (Nginx / Render).
+server.keepAliveTimeout = 65_000;
+server.headersTimeout   = 66_000;
+server.requestTimeout   = 30_000;
 
-// ── Root redirect & health check ─────────────────────────────────────────────
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(securityHeaders);
+app.use(requestContext);
+app.use(cors);
+app.use(express.json({ limit: env.MAX_JSON_BODY }));
+
+// ── Root redirect, liveness & readiness checks ───────────────────────────────
 app.get('/', (_req, res) => res.redirect('/health'));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', instance: env.INSTANCE_ID, ts: new Date().toISOString() });
+});
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+app.get('/ready', async (_req, res) => {
+  const checks = { redis: false, postgres: false };
+  await Promise.all([
+    withTimeout(getRedisClient().ping(), 2000)
+      .then((pong) => { checks.redis = pong === 'PONG'; })
+      .catch(() => { checks.redis = false; }),
+    withTimeout(query('SELECT 1'), 2000)
+      .then(() => { checks.postgres = true; })
+      .catch(() => { checks.postgres = false; }),
+  ]);
+  const ready = checks.redis && checks.postgres;
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'degraded',
+    instance: env.INSTANCE_ID,
+    checks,
+    ts: new Date().toISOString(),
+  });
 });
 
 // ── API routes ────────────────────────────────────────────────────────────────
@@ -57,7 +99,10 @@ app.use('/api/metrics',         metricsRoutes);
 app.use('/api/admin',           adminRoutes);
 if (env.DEMO_MODE === 'true') app.use('/api/demo', demoRoutes);
 
+app.use(errorHandler);
+
 const workers = [];
+let shuttingDown = false;
 
 function startEmbeddedWorkers() {
   const workerFiles = [
@@ -65,7 +110,13 @@ function startEmbeddedWorkers() {
     'workers/autoReclaimWorker.js',
   ];
   for (const file of workerFiles) {
-    workers.push(fork(path.join(__dirname, file)));
+    const child = fork(path.join(__dirname, file));
+    child.on('exit', (code, signal) => {
+      if (!shuttingDown) {
+        console.error(`[RushLock] Embedded worker ${file} exited unexpectedly (code=${code}, signal=${signal})`);
+      }
+    });
+    workers.push(child);
   }
   console.log(`[RushLock] Embedded ${workers.length} background worker(s)`);
 }
@@ -126,17 +177,29 @@ function waitForWorkersExit(timeoutMs = 8000) {
 }
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
-process.on('SIGTERM', () => {
-  console.log('[RushLock] SIGTERM — closing HTTP server & draining workers...');
+function handleShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[RushLock] ${signal} — closing HTTP server & draining workers...`);
   for (const w of workers) w.kill('SIGTERM');
 
   const serverClosed = new Promise(resolve => server.close(resolve));
 
-  Promise.all([serverClosed, waitForWorkersExit()]).then(() => {
-    console.log('[RushLock] Shutdown complete');
-    process.exit(0);
-  });
-});
+  Promise.all([serverClosed, waitForWorkersExit()])
+    .then(async () => {
+      try {
+        getRedisClient().disconnect();
+        await pool.end();
+      } catch {
+        // Best-effort cleanup on exit
+      }
+      console.log('[RushLock] Shutdown complete');
+      process.exit(0);
+    });
+}
+
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+process.on('SIGINT',  () => handleShutdown('SIGINT'));
 
 start().catch((err) => {
   console.error('[RushLock] Startup failed:', err);

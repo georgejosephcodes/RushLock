@@ -1,7 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 
-const { openSession, requireSession } = require('../middleware/adminSession');
+const { openSession, requireSession, revokeSession } = require('../middleware/adminSession');
 const {
   listAdminItems,
   deleteAdminItems,
@@ -18,6 +18,7 @@ const { securityReport }              = require('../controllers/security.control
  */
 router.post('/session', openSession);
 router.use(requireSession);
+router.post('/logout', revokeSession);
 router.get('/items', listAdminItems);
 router.post('/items/delete', deleteAdminItems);
 router.post('/items/:id/stock', updateAdminItemStock);

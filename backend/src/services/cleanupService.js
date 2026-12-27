@@ -40,8 +40,10 @@ async function deleteItems(itemIds) {
     const orders = await client.query('DELETE FROM orders WHERE item_id = ANY($1::uuid[])', [itemIds]);
     const items  = await client.query('DELETE FROM items WHERE id = ANY($1::uuid[])', [itemIds]);
     const holds  = await removeItems(itemIds);
-    await removeStreamEntries(itemIds);
     await client.query('COMMIT');
+    // Scan and trim stream entries after releasing DB row locks so large streams
+    // do not hold PostgreSQL connections or block unrelated transactions.
+    await removeStreamEntries(itemIds);
     return { items: items.rowCount, orders: orders.rowCount, holds };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

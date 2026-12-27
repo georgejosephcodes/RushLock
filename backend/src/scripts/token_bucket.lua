@@ -10,10 +10,14 @@
 local t     = redis.call('TIME')
 local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 
-local cap  = tonumber(ARGV[1])
-local rate = tonumber(ARGV[2])
+local cap  = tonumber(ARGV[1]) or 0
+local rate = tonumber(ARGV[2]) or 0
 local cost = tonumber(ARGV[3]) or 1
 local ttl  = tonumber(ARGV[4]) or 60
+
+if rate <= 0 then
+  return { 0, ttl }
+end
 
 local data   = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(data[1])

@@ -32,9 +32,13 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at       TIMESTAMPTZ  DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_items_created_at ON items(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_user   ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_item   ON orders(item_id);
+CREATE INDEX IF NOT EXISTS idx_orders_item_status ON orders(item_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_hold_expires_reserved
+  ON orders(hold_expires_at) WHERE status = 'RESERVED';
 
 -- ── Immutable Event Audit Log ─────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS order_events (

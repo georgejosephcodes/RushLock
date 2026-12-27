@@ -1,4 +1,5 @@
 const { consumeTokenBucket } = require('../services/redisService');
+const { recordRateLimited }  = require('../services/metricsService');
 const { getUserId }          = require('./auth');
 
 /**
@@ -21,6 +22,7 @@ async function rateLimiter(req, res, next) {
       ? { allowed: true }
       : await consumeTokenBucket(`ratelimit:ip:${ip}`, IP_CAPACITY, IP_PER_SECOND);
     if (!ipCheck.allowed) {
+      recordRateLimited();
       res.set('Retry-After', String(ipCheck.retryAfter));
       return res.status(429).json({
         error:      `Too many requests from this IP. Limit: ${IP_PER_SECOND}/s.`,
@@ -30,6 +32,7 @@ async function rateLimiter(req, res, next) {
 
     const userCheck = await consumeTokenBucket(`ratelimit:user:${userId}`, USER_CAPACITY, USER_PER_SECOND);
     if (!userCheck.allowed) {
+      recordRateLimited();
       res.set('Retry-After', String(userCheck.retryAfter));
       return res.status(429).json({
         error:      `Too many requests for this user. Limit: ${USER_PER_SECOND}/s.`,

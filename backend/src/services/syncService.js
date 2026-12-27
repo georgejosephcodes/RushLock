@@ -15,6 +15,8 @@ const env       = require('../config/env');
 
 const BATCH_SIZE  = env.SYNC_BATCH_SIZE;    // default 50
 const INTERVAL_MS = env.SYNC_INTERVAL_MS;   // default 500
+const TERMINAL    = new Set(['CONFIRMED', 'EXPIRED', 'CANCELLED']);
+const PERMANENT_PG_CODES = new Set(['23505', '22P02', '23514', '23502']);
 
 let buffer        = [];      // pending order records
 let lastFlushAt   = Date.now();
@@ -22,8 +24,92 @@ let flushTimer    = null;
 let onFlushedCb   = null;    // optional async callback(streamIds[])
 let activeFlush   = null;    // serializes concurrent flush() calls
 
+const stats = {
+  flushedRows:   0,
+  flushFailures: 0,
+  poisonSkipped: 0,
+  lastFlushMs:   null,
+  lastFlushOkAt: null,
+};
+
 function setOnFlushed(fn) {
   onFlushedCb = fn;
+}
+
+function getSyncStats() {
+  return { ...stats, bufferLength: buffer.length };
+}
+
+function isPermanentPgError(err) {
+  return Boolean(err && typeof err.code === 'string' && PERMANENT_PG_CODES.has(err.code));
+}
+
+/**
+ * Deduplicate records by orderId within a single batch so Postgres ON CONFLICT
+ * never updates the same row twice in one INSERT statement.
+ * Terminal statuses (CONFIRMED/EXPIRED/CANCELLED) always take precedence over
+ * RESERVED so replayed OrderReserved events cannot regress order state.
+ */
+function dedupeBatch(rawBatch) {
+  const byOrderId = new Map();
+  for (const r of rawBatch) {
+    const prev = byOrderId.get(r.orderId);
+    if (!prev) {
+      byOrderId.set(r.orderId, r);
+      continue;
+    }
+    const status = TERMINAL.has(prev.status) && !TERMINAL.has(r.status)
+      ? prev.status
+      : r.status;
+    byOrderId.set(r.orderId, {
+      ...prev,
+      ...r,
+      status,
+      idempotencyKey: prev.idempotencyKey !== r.orderId ? prev.idempotencyKey : r.idempotencyKey,
+      amountCents:    Math.max(Number(prev.amountCents) || 0, Number(r.amountCents) || 0),
+      holdExpiresAt:  r.holdExpiresAt ?? prev.holdExpiresAt,
+    });
+  }
+  return Array.from(byOrderId.values());
+}
+
+function buildUpsert(toInsert) {
+  const values = [];
+  const placeholders = toInsert.map((r, i) => {
+    const base = i * 7;
+    values.push(
+      r.orderId,
+      r.userId,
+      r.itemId,
+      r.status,
+      r.amountCents,
+      r.idempotencyKey,
+      r.holdExpiresAt ?? null
+    );
+    return `($${base+1}::uuid, $${base+2}, $${base+3}::uuid, $${base+4}, $${base+5}::int, $${base+6}, $${base+7}::timestamptz)`;
+  });
+
+  // Orders of an item that an admin deleted are skipped. Without this, their foreign key
+  // error would make the whole batch fail on every retry.
+  // Terminal statuses are preserved so stale replayed OrderReserved entries cannot regress state.
+  const sql = `
+    INSERT INTO orders (id, user_id, item_id, status, amount_cents, idempotency_key, hold_expires_at)
+    SELECT v.* FROM (VALUES ${placeholders.join(', ')})
+      AS v (id, user_id, item_id, status, amount_cents, idempotency_key, hold_expires_at)
+    WHERE EXISTS (SELECT 1 FROM items WHERE items.id = v.item_id)
+    ON CONFLICT (id) DO UPDATE
+      SET status          = CASE
+                              WHEN orders.status IN ('CONFIRMED', 'EXPIRED', 'CANCELLED') THEN orders.status
+                              ELSE EXCLUDED.status
+                            END,
+          amount_cents    = GREATEST(orders.amount_cents, EXCLUDED.amount_cents),
+          hold_expires_at = COALESCE(orders.hold_expires_at, EXCLUDED.hold_expires_at),
+          updated_at      = CASE
+                              WHEN orders.status IN ('CONFIRMED', 'EXPIRED', 'CANCELLED') THEN orders.updated_at
+                              ELSE NOW()
+                            END
+  `;
+  return { sql, values };
 }
 
 /**
@@ -38,55 +124,70 @@ function enqueue(record) {
   }
 }
 
+async function isolatePoisonRecords(rawBatch) {
+  const ackIds = [];
+  const remaining = [];
+  let transientErr = null;
+
+  const groups = new Map();
+  for (const r of rawBatch) {
+    const list = groups.get(r.orderId) || [];
+    list.push(r);
+    groups.set(r.orderId, list);
+  }
+
+  for (const records of groups.values()) {
+    if (transientErr) {
+      remaining.push(...records);
+      continue;
+    }
+    const merged = dedupeBatch(records);
+    const { sql, values } = buildUpsert(merged);
+    try {
+      await query(sql, values);
+      stats.flushedRows += merged.length;
+      for (const r of records) {
+        if (r.streamId) ackIds.push(r.streamId);
+      }
+    } catch (rowErr) {
+      if (isPermanentPgError(rowErr)) {
+        stats.poisonSkipped += records.length;
+        console.error(
+          `[SyncService] Skipping permanent DB error (${rowErr.code}) for orderId=${merged[0].orderId}: ${rowErr.message}`
+        );
+        for (const r of records) {
+          if (r.streamId) ackIds.push(r.streamId);
+        }
+      } else {
+        transientErr = rowErr;
+        remaining.push(...records);
+      }
+    }
+  }
+
+  if (ackIds.length > 0 && onFlushedCb) {
+    await onFlushedCb(ackIds);
+  }
+  if (transientErr) {
+    buffer.unshift(...remaining);
+    throw transientErr;
+  }
+}
+
 async function executeFlush() {
   while (buffer.length > 0) {
     const rawBatch = buffer.splice(0, buffer.length);
     lastFlushAt    = Date.now();
+    const started  = Date.now();
 
-    // Deduplicate by orderId within a single batch so Postgres ON CONFLICT never
-    // updates the same row twice in one INSERT statement.
-    const byOrderId = new Map();
-    for (const r of rawBatch) {
-      const prev = byOrderId.get(r.orderId);
-      byOrderId.set(r.orderId, prev ? {
-        ...prev,
-        ...r,
-        idempotencyKey: prev.idempotencyKey !== r.orderId ? prev.idempotencyKey : r.idempotencyKey,
-        amountCents:    r.amountCents || prev.amountCents,
-        holdExpiresAt:  r.holdExpiresAt ?? prev.holdExpiresAt,
-      } : r);
-    }
-    const toInsert = Array.from(byOrderId.values());
-
-    const values = [];
-    const placeholders = toInsert.map((r, i) => {
-      const base = i * 7;
-      values.push(
-        r.orderId,
-        r.userId,
-        r.itemId,
-        r.status,
-        r.amountCents,
-        r.idempotencyKey,
-        r.holdExpiresAt ?? null
-      );
-      return `($${base+1}::uuid, $${base+2}, $${base+3}::uuid, $${base+4}, $${base+5}::int, $${base+6}, $${base+7}::timestamptz)`;
-    });
-
-    // Orders of an item that an admin deleted are skipped. Without this, their foreign key
-    // error would make the whole batch fail on every retry.
-    const sql = `
-      INSERT INTO orders (id, user_id, item_id, status, amount_cents, idempotency_key, hold_expires_at)
-      SELECT v.* FROM (VALUES ${placeholders.join(', ')})
-        AS v (id, user_id, item_id, status, amount_cents, idempotency_key, hold_expires_at)
-      WHERE EXISTS (SELECT 1 FROM items WHERE items.id = v.item_id)
-      ON CONFLICT (id) DO UPDATE
-        SET status     = EXCLUDED.status,
-            updated_at = NOW()
-    `;
+    const toInsert        = dedupeBatch(rawBatch);
+    const { sql, values } = buildUpsert(toInsert);
 
     try {
       const result = await query(sql, values);
+      stats.flushedRows += toInsert.length;
+      stats.lastFlushMs = Date.now() - started;
+      stats.lastFlushOkAt = Date.now();
       console.log(`[SyncService] Flushed ${toInsert.length} record(s) → DB rows affected: ${result.rowCount}`);
 
       const streamIds = rawBatch.map(r => r.streamId).filter(Boolean);
@@ -94,9 +195,15 @@ async function executeFlush() {
         await onFlushedCb(streamIds);
       }
     } catch (err) {
-      // Restore full rawBatch (preserving streamIds) to buffer on DB failure
-      buffer.unshift(...rawBatch);
-      throw err;
+      stats.flushFailures += 1;
+      if (isPermanentPgError(err)) {
+        console.error(`[SyncService] Batch hit permanent DB error (${err.code}); isolating row-by-row`);
+        await isolatePoisonRecords(rawBatch);
+      } else {
+        // Restore full rawBatch (preserving streamIds) to buffer on transient DB failure
+        buffer.unshift(...rawBatch);
+        throw err;
+      }
     }
   }
 }
@@ -137,4 +244,13 @@ async function shutdown() {
   console.log('[SyncService] Shutdown complete — buffer drained');
 }
 
-module.exports = { enqueue, flush, startAutoFlush, shutdown, setOnFlushed };
+module.exports = {
+  enqueue,
+  flush,
+  startAutoFlush,
+  shutdown,
+  setOnFlushed,
+  getSyncStats,
+  dedupeBatch,
+  isPermanentPgError,
+};

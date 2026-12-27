@@ -5,6 +5,7 @@ const { getUserId }      = require('./auth');
 const PENDING_TTL_SEC   = parseInt(process.env.IDEMPOTENCY_PENDING_TTL_SECONDS || '30', 10);
 const COMPLETED_TTL_SEC = parseInt(process.env.IDEMPOTENCY_TTL_SECONDS || '86400', 10);
 const RENEW_SCRIPT      = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) end return 0";
+const RELEASE_SCRIPT    = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 
 /**
  * Idempotency middleware.
@@ -35,8 +36,15 @@ async function idempotency(req, res, next) {
       const cached = await redis.get(redisKey);
 
       if (cached && !cached.startsWith('pending:')) {
-        const { statusCode, body } = JSON.parse(cached);
-        return res.status(statusCode).json(body);
+        try {
+          const { statusCode, body } = JSON.parse(cached);
+          if (typeof statusCode === 'number') {
+            return res.status(statusCode).json(body);
+          }
+        } catch {
+          console.error(`[Idempotency] Corrupted cache entry for ${redisKey}`);
+          await redis.del(redisKey).catch(() => {});
+        }
       }
 
       return res.status(409).json({
@@ -67,7 +75,8 @@ async function idempotency(req, res, next) {
     res.json = (body) => {
       stopHeartbeat();
       if (res.statusCode >= 500) {
-        redis.del(redisKey).catch(() => {});
+        // Release ONLY if we still own this lease, preventing deletion of a retry's lock.
+        redis.eval(RELEASE_SCRIPT, 1, redisKey, pendingVal).catch(() => {});
       } else {
         redis
           .set(redisKey, JSON.stringify({ statusCode: res.statusCode, body }), 'EX', COMPLETED_TTL_SEC)

@@ -16,8 +16,9 @@ function initSocket(httpServer) {
   const subClient = pubClient.duplicate();
 
   const io = new Server(httpServer, {
-    cors: { origin: '*' },
+    cors: { origin: env.CORS_ORIGIN || '*' },
     transports: ['websocket', 'polling'],
+    maxHttpBufferSize: 1e4,
   });
 
   io.adapter(createAdapter(pubClient, subClient));
@@ -54,7 +55,9 @@ function initSocket(httpServer) {
     console.log(`[Socket] Client connected: ${socket.id}`);
 
     socket.on('subscribe', (data) => {
-      const requestedId = data && typeof data.userId === 'string' ? data.userId : null;
+      const requestedId = data && typeof data.userId === 'string' && /^[\w-]{1,64}$/.test(data.userId)
+        ? data.userId
+        : null;
       const targetId = socket.demo ? buyerOf(socket.demo, requestedId) : socket.userId || requestedId;
 
       if (!targetId) {

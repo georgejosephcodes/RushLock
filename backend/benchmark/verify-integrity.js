@@ -108,6 +108,22 @@ async function verify() {
       fail(`Found ${dupRows.length} duplicate idempotency key(s)!`);
     }
 
+    // ── 6. Per-user 1-item cap ───────────────────────────────────────────
+    const { rows: capRows } = await pool.query(
+      `SELECT user_id, COUNT(*)::int AS cnt
+       FROM orders
+       WHERE item_id = $1 AND status IN ('RESERVED', 'CONFIRMED')
+       GROUP BY user_id
+       HAVING COUNT(*) > 1`,
+      [ITEM_ID]
+    );
+
+    if (capRows.length === 0) {
+      pass('Per-user cap held — no buyer has multiple active orders for this item');
+    } else {
+      fail(`Found ${capRows.length} buyer(s) exceeding the 1-item reservation cap!`);
+    }
+
   } finally {
     await pool.end();
     redis.disconnect();

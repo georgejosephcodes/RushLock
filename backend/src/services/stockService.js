@@ -32,8 +32,13 @@ async function setTotalStock(itemId, totalStock) {
     return { status: 'OK', stock };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    // shortcut: best-effort undo, reconcile Redis with PostgreSQL if this ever fails in practice
-    if (applied) await adjustStock(itemId, -applied).catch(() => {});
+    if (applied) {
+      await adjustStock(itemId, -applied).catch((undoErr) => {
+        console.error(
+          `[StockService] CRITICAL: failed to undo Redis stock delta (${-applied}) for itemId=${itemId}: ${undoErr.message}`
+        );
+      });
+    }
     throw err;
   } finally {
     client.release();

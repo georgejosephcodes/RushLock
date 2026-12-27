@@ -21,7 +21,7 @@ end
 local t        = redis.call('TIME')
 local now      = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local expireAt = expireAtStr and tonumber(expireAtStr) or nil
-if expireAt and now < expireAt then
+if expireAt and now <= expireAt then
   return { 'NOT_EXPIRED' }
 end
 
@@ -29,7 +29,10 @@ local deleted = redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], ARGV[1])
 
 if deleted == 1 and itemId then
-  redis.call('INCR', 'item:' .. itemId .. ':stock')
+  local stockKey = 'item:' .. itemId .. ':stock'
+  if redis.call('EXISTS', stockKey) == 1 then
+    redis.call('INCR', stockKey)
+  end
   if userId then
     redis.call('SREM', 'item:' .. itemId .. ':buyers', userId)
   end

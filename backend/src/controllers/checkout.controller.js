@@ -10,6 +10,7 @@ const {
   getItemMeta,
   setItemMeta,
 }                             = require('../services/redisService');
+const { recordCheckout }      = require('../services/metricsService');
 const env            = require('../config/env');
 
 const checkoutSchema = z.object({
@@ -26,6 +27,8 @@ const checkoutSchema = z.object({
  *  4. SOLD_OUT → 409 | SUCCESS → 202
  */
 async function checkout(req, res) {
+  const startedNs = process.hrtime.bigint();
+  const elapsedMs = () => Number(process.hrtime.bigint() - startedNs) / 1e6;
   try {
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -83,6 +86,7 @@ async function checkout(req, res) {
     });
 
     if (result.status === 'ALREADY_RESERVED') {
+      recordCheckout('alreadyReserved', elapsedMs());
       return res.status(409).json({
         status:  'ALREADY_RESERVED',
         message: 'You have already reserved this item.',
@@ -90,6 +94,7 @@ async function checkout(req, res) {
     }
 
     if (result.status === 'SOLD_OUT') {
+      recordCheckout('soldOut', elapsedMs());
       return res.status(409).json({
         status:  'SOLD_OUT',
         message: 'Item inventory has been completely claimed.',
@@ -113,6 +118,7 @@ async function checkout(req, res) {
       });
     }
 
+    recordCheckout('reserved', elapsedMs());
     return res.status(202).json({
       status:       'RESERVED',
       orderId:      finalOrderId,
@@ -121,6 +127,7 @@ async function checkout(req, res) {
     });
 
   } catch (err) {
+    recordCheckout('error', elapsedMs());
     console.error('[Checkout] Error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }

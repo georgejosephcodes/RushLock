@@ -10,6 +10,7 @@
  */
 
 require('dotenv').config();
+const { pool }           = require('../config/db');
 const { getRedisClient } = require('../config/redis');
 const {
   enqueue,
@@ -144,22 +145,35 @@ async function run() {
 
   console.log(`[DBSync] Starting consumer "${CONSUMER}" on stream "${STREAM_KEY}"`);
 
-  process.on('SIGTERM', async () => {
-    console.log('[DBSync] SIGTERM received — draining buffer...');
+  let stopping = false;
+  const handleShutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[DBSync] ${signal} received — draining buffer...`);
     try {
       await shutdown();
     } catch (err) {
       console.error('[DBSync] Shutdown flush failed:', err.message);
     }
+    try {
+      ackRedis.disconnect();
+      streamRedis.disconnect();
+      await pool.end();
+    } catch {
+      // Best-effort connection cleanup on exit
+    }
     process.exit(0);
-  });
+  };
+
+  process.on('SIGTERM', () => void handleShutdown('SIGTERM'));
+  process.on('SIGINT',  () => void handleShutdown('SIGINT'));
 
   // On boot, recover any stale pending entries left by crashed/old consumers
   await reclaimStalePending(ackRedis);
 
   let lastReclaimAt = Date.now();
 
-  while (true) {
+  while (!stopping) {
     try {
       const results = await streamRedis.xreadgroup(
         'GROUP', GROUP_NAME, CONSUMER,
@@ -183,11 +197,12 @@ async function run() {
         }
       }
 
-      if (Date.now() - lastReclaimAt >= CLAIM_IDLE_MS) {
+      if (!stopping && Date.now() - lastReclaimAt >= CLAIM_IDLE_MS) {
         lastReclaimAt = Date.now();
         await reclaimStalePending(ackRedis);
       }
     } catch (err) {
+      if (stopping) break;
       console.error('[DBSync] Error:', err.message);
       // Redis without persistence loses the group when it restarts.
       if (err.message.includes('NOGROUP')) await initGroup(ackRedis).catch(() => {});

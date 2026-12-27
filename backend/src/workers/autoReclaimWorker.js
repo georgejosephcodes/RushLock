@@ -12,8 +12,14 @@ const { reclaimHold }    = require('../services/redisService');
 
 const POLL_INTERVAL_MS = 2000;
 
+async function getRedisNowMs(redis) {
+  const [sec, usec] = await redis.time();
+  return Number(sec) * 1000 + Math.floor(Number(usec) / 1000);
+}
+
 async function reclaimExpired(redis) {
-  const now = Date.now();
+  // Use Redis TIME so worker polling stays aligned with Lua's authoritative clock.
+  const now = await getRedisNowMs(redis);
 
   const expired = await redis.zrangebyscore('holds:expiry', 0, now);
 
@@ -55,15 +61,19 @@ async function run() {
   let sleepResolve = null;
   let sleepTimer   = null;
 
-  process.on('SIGTERM', () => {
-    console.log('[AutoReclaim] SIGTERM received — stopping...');
+  const stop = (signal) => {
+    if (stopping) return;
+    console.log(`[AutoReclaim] ${signal} received — stopping...`);
     stopping = true;
     if (sleepTimer) {
       clearTimeout(sleepTimer);
       sleepTimer = null;
       if (sleepResolve) sleepResolve();
     }
-  });
+  };
+
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT',  () => stop('SIGINT'));
 
   console.log(`[AutoReclaim] Starting — polling every ${POLL_INTERVAL_MS / 1000}s`);
 
@@ -87,7 +97,11 @@ async function run() {
   process.exit(0);
 }
 
-run().catch((err) => {
-  console.error('[AutoReclaim] Fatal error:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  run().catch((err) => {
+    console.error('[AutoReclaim] Fatal error:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { reclaimExpired, getRedisNowMs };

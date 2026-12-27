@@ -16,10 +16,15 @@ const envSchema = z.object({
 
   ADMIN_TOKEN:        z.string().min(1).optional(),
   JWT_SECRET:         z.string().min(1).optional(),
+  JWT_ISSUER:         z.string().min(1).optional(),
+  JWT_AUDIENCE:       z.string().min(1).optional(),
   SECURITY_CODE:      z.string().min(1).optional(),
 
   DEMO_MODE:          z.string().default('false'),
   CORS_ORIGIN:        z.string().default('').transform(s => s.replace(/\/+$/, '')),
+  MAX_JSON_BODY:      z.string().default('100kb'),
+  DB_SSL_REJECT_UNAUTHORIZED:    z.enum(['true', 'false']).optional(),
+  REDIS_SSL_REJECT_UNAUTHORIZED: z.enum(['true', 'false']).optional(),
 }).superRefine((data, ctx) => {
   if (data.DEMO_MODE === 'true' && !data.JWT_SECRET) {
     ctx.addIssue({

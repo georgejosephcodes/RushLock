@@ -54,8 +54,20 @@ function verifyJwt(token, secret) {
     return null;
   }
 
-  if (typeof payload?.exp === 'number' && Math.floor(Date.now() / 1000) >= payload.exp) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload?.exp === 'number' && nowSec >= payload.exp) {
     return null;
+  }
+  if (typeof payload?.nbf === 'number' && nowSec < payload.nbf) {
+    return null;
+  }
+  if (env.JWT_ISSUER && payload?.iss !== env.JWT_ISSUER) {
+    return null;
+  }
+  if (env.JWT_AUDIENCE) {
+    const aud = payload?.aud;
+    const matches = Array.isArray(aud) ? aud.includes(env.JWT_AUDIENCE) : aud === env.JWT_AUDIENCE;
+    if (!matches) return null;
   }
 
   return payload;
@@ -66,9 +78,11 @@ function verifyJwt(token, secret) {
  */
 function extractBearer(authHeader) {
   if (typeof authHeader !== 'string') return null;
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : null;
+  const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+  return match ? match[1] : null;
 }
+
+const SAFE_USER_ID = /^[\w-]{1,64}$/;
 
 /**
  * Buyer that a verified token may act as, or null.
@@ -79,7 +93,7 @@ function buyerOf(payload, requestedId) {
   const sub = payload?.sub || payload?.userId;
   if (!sub || typeof sub !== 'string') return null;
   if (!payload.demoItemId) return sub.slice(0, 64);
-  const allowed = typeof requestedId === 'string' && requestedId.length <= 64 && requestedId.startsWith(sub);
+  const allowed = typeof requestedId === 'string' && SAFE_USER_ID.test(requestedId) && requestedId.startsWith(sub);
   return allowed ? requestedId : null;
 }
 

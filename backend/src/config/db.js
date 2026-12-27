@@ -2,13 +2,14 @@ const { Pool } = require('pg');
 const env       = require('./env');
 
 const useSsl = env.NODE_ENV === 'production' || env.DATABASE_URL.includes('sslmode=require');
+const rejectUnauthorized = env.DB_SSL_REJECT_UNAUTHORIZED === 'true';
 
 const pool = new Pool({
   connectionString: env.DATABASE_URL,
   max:              10,   // hard cap — Write-Behind keeps this low intentionally
   idleTimeoutMillis:   30000,
   connectionTimeoutMillis: 5000,
-  ...(useSsl && { ssl: { rejectUnauthorized: false } }),
+  ...(useSsl && { ssl: { rejectUnauthorized } }),
 });
 
 pool.on('connect', () => console.log('[DB] New client connected'));

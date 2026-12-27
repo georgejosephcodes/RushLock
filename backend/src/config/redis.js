@@ -5,9 +5,10 @@ let client;
 
 function getRedisClient() {
   if (!client) {
+    const rejectUnauthorized = env.REDIS_SSL_REJECT_UNAUTHORIZED === 'true';
     client = new Redis(env.REDIS_URL, {
       maxRetriesPerRequest: null,         // required for blocking commands (XREADGROUP)
-      ...(env.REDIS_URL.startsWith('rediss://') && { tls: { rejectUnauthorized: false } }),
+      ...(env.REDIS_URL.startsWith('rediss://') && { tls: { rejectUnauthorized } }),
       retryStrategy(times) {
         const delay = Math.min(times * 100, 3000);
         console.log(`[Redis] Reconnecting... attempt ${times} (delay: ${delay}ms)`);
