@@ -154,6 +154,13 @@ describe('telemetry polling', () => {
     await poll();
     expect(telemetry.get().health?.ok).toBe(true);
     expect(telemetry.get().metricsFailed).toBe(false);
+
+    // Subsequent background polls stop calling blocked /health to keep the console clean.
+    const fetchSpy = vi.mocked(fetch);
+    const healthCallsBefore = fetchSpy.mock.calls.filter(([u]) => String(u).endsWith('/health')).length;
+    await poll();
+    const healthCallsAfter = fetchSpy.mock.calls.filter(([u]) => String(u).endsWith('/health')).length;
+    expect(healthCallsAfter).toBe(healthCallsBefore);
   });
 });
 

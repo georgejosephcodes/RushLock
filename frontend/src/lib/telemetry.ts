@@ -45,6 +45,7 @@ export const serverNow = () => Date.now() + offset;
 let activeController: AbortController | null = null;
 let inFlightPoll: Promise<void> | null = null;
 let pollSeq = 0;
+let skipHealth = false;
 
 export function isMetricsStale(state: Pick<Telemetry, 'at' | 'metricsFailed'>, now = Date.now()): boolean {
   if (state.metricsFailed) return true;
@@ -115,17 +116,21 @@ export function poll(options: { force?: boolean } = {}): Promise<void> {
   const controller = new AbortController();
   const seq = ++pollSeq;
   activeController = controller;
-  // Only flag user-initiated refreshes so background 1.5s polls never flicker buttons.
-  if (options.force) telemetry.set({ ...telemetry.get(), polling: true });
+  if (options.force) {
+    skipHealth = false;
+    telemetry.set({ ...telemetry.get(), polling: true });
+  }
 
   const run = (async () => {
     const at = Date.now();
     try {
       const [health, metrics, items] = await Promise.all([
-        call<Health>('/health', { signal: controller.signal }).then((answer) => ({
-          ...answer,
-          rtt: Date.now() - at,
-        })),
+        skipHealth
+          ? Promise.resolve({ status: 0, body: null as Health | null, rtt: 0, aborted: false, timedOut: false })
+          : call<Health>('/health', { signal: controller.signal }).then((answer) => ({
+              ...answer,
+              rtt: Date.now() - at,
+            })),
         call<Metrics>('/api/metrics', { signal: controller.signal }).then((answer) => ({
           ...answer,
           rtt: Date.now() - at,
@@ -142,6 +147,13 @@ export function poll(options: { force?: boolean } = {}): Promise<void> {
       const last = telemetry.get();
       const fresh = metrics.status === 200 && isValidMetrics(metrics.body) ? metrics.body : null;
       if (fresh && last.metrics) reportSync(last.metrics, fresh);
+
+      // Avoid spamming console with ERR_BLOCKED_BY_CLIENT when an extension blocks /health while /api/metrics works.
+      if (!skipHealth && health.status === 0 && !health.aborted && !health.timedOut && fresh) {
+        skipHealth = true;
+      } else if (health.status === 200) {
+        skipHealth = false;
+      }
 
       telemetry.set({
         items: items.status === 200 && Array.isArray(items.body) ? items.body : last.items,
