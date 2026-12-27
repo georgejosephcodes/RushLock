@@ -16,17 +16,36 @@ export type Metrics = {
   dbOrders: Partial<Record<'RESERVED' | 'CONFIRMED' | 'EXPIRED' | 'CANCELLED', number>>;
   streamLength: number;
   uptime: number;
+  /** Optional additive fields exposed by newer API builds (never fabricated). */
+  consumerPending?: number | null;
+  consumerLag?: number | null;
+  pgPool?: { total: number; idle: number; waiting: number };
+  checkout?: {
+    scope: string;
+    total: number;
+    reserved: number;
+    soldOut: number;
+    alreadyReserved: number;
+    rateLimited: number;
+    errors: number;
+    sampleCount: number;
+    latencyMs: { p50: number | null; p95: number | null; p99: number | null };
+  };
 };
 
 export type Health = { status: string; instance: string; ts: string };
 
 /** status 0 means that no usable answer arrived. */
-export type Answer<T> = { status: number; body: T | null };
+export type Answer<T> = { status: number; body: T | null; aborted?: boolean; timedOut?: boolean };
 
-export async function call<T>(path: string, init: RequestInit = {}): Promise<Answer<T>> {
+const DEFAULT_TIMEOUT_MS = 20_000;
+
+export async function call<T>(path: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Answer<T>> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
   try {
     // 20 s covers a cold start on a sleeping host.
-    const response = await fetch(API_ORIGIN + path, { cache: 'no-store', ...init, signal: AbortSignal.timeout(20_000) });
+    const response = await fetch(API_ORIGIN + path, { cache: 'no-store', ...init, signal });
     const text = await response.text();
     try {
       return { status: response.status, body: JSON.parse(text) as T };
@@ -34,6 +53,8 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<Ans
       return { status: response.ok ? 0 : response.status, body: null };
     }
   } catch {
+    if (init.signal?.aborted) return { status: 0, body: null, aborted: true };
+    if (timeout.aborted) return { status: 0, body: null, timedOut: true };
     return { status: 0, body: null };
   }
 }

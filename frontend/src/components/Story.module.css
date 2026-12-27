@@ -141,7 +141,7 @@
   padding: 0.25rem;
   border-radius: 4px;
   background: var(--unit);
-  color: #10140f;
+  color: var(--bg);
   font-size: 0.8125rem;
   font-weight: 600;
   transition: background-color 250ms ease;

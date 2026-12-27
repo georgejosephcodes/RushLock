@@ -1,9 +1,10 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { clockTime, count, duration, millis } from '../lib/format';
 import { payable as payableLanes, tally, type Lane, type Outcome, type Run } from '../lib/run';
-import { config, declineFor, payAll, payFor } from '../lib/simulator';
+import { config, declineFor, payAll, payFor, payingAll as payingAllStore } from '../lib/simulator';
 import { useStore } from '../lib/store';
 import { useServerNow } from '../lib/telemetry';
+import { notify } from '../lib/toast';
 import { Icon } from './Icon';
 import { Legend } from './Legend';
 import styles from './Lanes.module.css';
@@ -35,29 +36,47 @@ export function Lanes({ run }: { run: Run }) {
   const [open, setOpen] = useState<number | null>(null);
   const [paying, setPaying] = useState<number | null>(null);
   const { payFail } = useStore(config);
+  const bulkPaying = useStore(payingAllStore);
   /** Position on the time axis while replaying. Null shows the present. */
   const [head, setHead] = useState<number | null>(null);
+  const [replaying, setReplaying] = useState(false);
   const frame = useRef(0);
 
-  const totals = tally(run.lanes);
-  const { span, ticks } = axis(totals.elapsed);
+  const totals = useMemo(() => tally(run.lanes), [run.lanes]);
+  const { span, ticks } = useMemo(() => axis(totals.elapsed), [totals.elapsed]);
   const now = useServerNow(totals.held > 0);
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  const replay = () => {
+  const pauseReplay = () => {
     cancelAnimationFrame(frame.current);
-    const started = performance.now();
+    setReplaying(false);
+  };
+
+  const replay = () => {
+    if (replaying) {
+      pauseReplay();
+      return;
+    }
+    cancelAnimationFrame(frame.current);
+    const startOffset = head !== null && head < totals.elapsed ? head : 0;
+    const started = performance.now() - (startOffset / Math.max(1, totals.elapsed)) * REPLAY_MS;
+    setReplaying(true);
     const step = (time: number) => {
       const position = ((time - started) / REPLAY_MS) * totals.elapsed;
-      setHead(position < totals.elapsed ? Math.max(0, position) : null);
-      if (position < totals.elapsed) frame.current = requestAnimationFrame(step);
+      if (position < totals.elapsed) {
+        setHead(Math.max(0, position));
+        frame.current = requestAnimationFrame(step);
+      } else {
+        setHead(null);
+        setReplaying(false);
+      }
     };
     frame.current = requestAnimationFrame(step);
   };
 
   const scrub = (value: number) => {
-    cancelAnimationFrame(frame.current);
+    pauseReplay();
     setHead(value >= totals.elapsed ? null : value);
   };
 
@@ -67,11 +86,15 @@ export function Lanes({ run }: { run: Run }) {
     return 'answered';
   };
 
-  const shown = run.lanes.filter((lane) =>
-    filter === 'all' ? true : filter === 'reserved' ? lane.outcome === 'reserved' : lane.outcome && lane.outcome !== 'reserved',
+  const shown = useMemo(
+    () =>
+      run.lanes.filter((lane) =>
+        filter === 'all' ? true : filter === 'reserved' ? lane.outcome === 'reserved' : lane.outcome && lane.outcome !== 'reserved',
+      ),
+    [run.lanes, filter],
   );
   const refused = totals.answered - totals.reserved;
-  const payable = payableLanes(run.lanes).length;
+  const payable = useMemo(() => payableLanes(run.lanes).length, [run.lanes]);
   const secondsLeft = (lane: Lane) =>
     lane.order === 'held' ? Math.max(0, Math.ceil((lane.holdExpiresAt! - now) / 1000)) : 0;
   const filters: [Filter, string][] = [
@@ -94,8 +117,8 @@ export function Lanes({ run }: { run: Run }) {
         {run.finished && totals.answered > 0 && (
           <div className={styles.replay}>
             <button type="button" className="button compact" onClick={replay}>
-              <Icon name="play" size={14} />
-              Replay slowly
+              {!replaying && <Icon name="play" size={14} />}
+              {replaying ? 'Pause replay' : head !== null ? 'Resume replay' : 'Replay slowly'}
             </button>
             <input
               type="range"
@@ -111,8 +134,13 @@ export function Lanes({ run }: { run: Run }) {
           </div>
         )}
         {payable > 0 && (
-          <button type="button" className={`button compact ${styles.payAll}`} onClick={() => void payAll()}>
-            Pay for all {count(payable)} held{payFail > 0 && `, ${payFail}% fail`}
+          <button
+            type="button"
+            className={`button compact ${styles.payAll}`}
+            disabled={bulkPaying}
+            onClick={() => void payAll()}
+          >
+            {bulkPaying ? 'Paying…' : `Pay for all ${count(payable)} held${payFail > 0 ? `, ${payFail}% fail locally` : ''}`}
           </button>
         )}
       </div>
@@ -256,7 +284,8 @@ function PayDialog({ lane, left, onClose }: { lane: Lane; left: number; onClose:
       </p>
       {open ? (
         <p>
-          The unit is held for <strong>{duration(left * 1000)}</strong>. If payment fails, the buyer can retry until then.
+          The unit is held for <strong>{duration(left * 1000)}</strong>. Completing payment calls the API. Simulating a
+          decline is local only — nothing is sent to the API, so the hold stays active until paid or expired.
         </p>
       ) : (
         <p role="status">
@@ -270,7 +299,7 @@ function PayDialog({ lane, left, onClose }: { lane: Lane; left: number; onClose:
         {open && (
           <>
             <button type="button" className="button" onClick={() => finish(declineFor)}>
-              Fail payment
+              Simulate decline (local)
             </button>
             <button type="button" className="button primary" autoFocus onClick={() => finish(payFor)}>
               Complete payment
@@ -282,26 +311,50 @@ function PayDialog({ lane, left, onClose }: { lane: Lane; left: number; onClose:
   );
 }
 
+function copyText(label: string, value: string) {
+  if (!navigator.clipboard?.writeText) {
+    notify(`Clipboard unavailable for ${label}.`, 'warn');
+    return;
+  }
+  void navigator.clipboard.writeText(value).then(
+    () => notify(`Copied ${label}.`, 'ok', 2500),
+    () => notify(`Could not copy ${label}.`, 'warn'),
+  );
+}
+
 function LaneDetail({ lane }: { lane: Lane }) {
   const ended =
     lane.order === 'confirmed' ? 'Payment confirmed' : lane.order === 'expired' ? 'Expired, unit returned' : null;
-  const rows: [string, string | undefined][] = [
-    ['Buyer ID', lane.userId],
-    ['Idempotency key', lane.key],
-    ['Order ID', lane.orderId],
-    ['Request sent', lane.sentAt === undefined ? undefined : `${millis(lane.sentAt)} after the run began`],
-    ['API answered', lane.answeredAt && lane.status ? `${clockTime(lane.answeredAt)} with HTTP ${lane.status}` : undefined],
-    ['Answer', lane.message],
-    ['Live event order:reserved', lane.pushedAt && clockTime(lane.pushedAt)],
-    ['Hold ends', lane.holdExpiresAt && clockTime(lane.holdExpiresAt)],
-    [ended ?? '', ended && lane.endedAt ? clockTime(lane.endedAt) : undefined],
-  ].filter((row): row is [string, string] => Boolean(row[1]));
+  const rows: { label: string; value: string; copyable?: boolean }[] = [
+    { label: 'Buyer ID', value: lane.userId, copyable: true },
+    { label: 'Idempotency key', value: lane.key, copyable: true },
+    { label: 'Order ID', value: lane.orderId ?? '', copyable: true },
+    { label: 'Request sent', value: lane.sentAt === undefined ? '' : `${millis(lane.sentAt)} after the run began` },
+    { label: 'API answered', value: lane.answeredAt && lane.status ? `${clockTime(lane.answeredAt)} with HTTP ${lane.status}` : '' },
+    { label: 'Answer', value: lane.message ?? '' },
+    { label: 'Live event order:reserved', value: lane.pushedAt ? clockTime(lane.pushedAt) : '' },
+    { label: 'Hold ends', value: lane.holdExpiresAt ? clockTime(lane.holdExpiresAt) : '' },
+    { label: ended ?? '', value: ended && lane.endedAt ? clockTime(lane.endedAt) : '' },
+  ].filter((row) => Boolean(row.value));
   return (
     <dl className={styles.detail}>
-      {rows.map(([label, value]) => (
+      {rows.map(({ label, value, copyable }) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd>{value}</dd>
+          <dd>
+            {copyable ? (
+              <button
+                type="button"
+                className={styles.copyValue}
+                title={`Copy ${label}`}
+                onClick={() => copyText(label, value)}
+              >
+                <code>{value}</code>
+              </button>
+            ) : (
+              value
+            )}
+          </dd>
         </div>
       ))}
     </dl>

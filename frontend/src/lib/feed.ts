@@ -25,3 +25,7 @@ export function report(...events: Omit<FeedEvent, 'id' | 'at'>[]) {
   const stamped = events.map((event) => ({ ...event, id: nextId++, at })).reverse();
   feed.set([...stamped, ...feed.get()].slice(0, MAX));
 }
+
+export function clearFeed() {
+  if (feed.get().length > 0) feed.set([]);
+}

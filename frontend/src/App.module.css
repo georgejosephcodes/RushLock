@@ -29,6 +29,7 @@
   height: 100dvh;
   padding: 1.5rem 0.75rem;
   border-right: 1px solid var(--line);
+  background: var(--sidebar);
 }
 
 .brand {
@@ -55,7 +56,7 @@
 }
 
 .mark i:last-child {
-  background: var(--ok);
+  background: var(--accent);
 }
 
 .nav {
@@ -67,17 +68,28 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 2.5rem;
+  min-height: 2.375rem;
   padding: 0 0.625rem;
   border-radius: var(--radius);
   color: var(--muted);
-  font-weight: 520;
+  font-size: 0.9375rem;
+  font-weight: 510;
   text-decoration: none;
-  transition: color 150ms ease;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms var(--ease-out);
 }
 
-.nav a:hover {
-  color: var(--text);
+.nav a:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav a:hover {
+    background: var(--panel);
+    color: var(--text);
+  }
 }
 
 .nav a[aria-current='page'] {
@@ -85,12 +97,31 @@
   color: var(--text);
 }
 
+.nav a[aria-current='page'] svg {
+  color: var(--accent-text);
+}
+
+.statusWrap {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding: 0 0.625rem;
+}
+
 .status {
   display: grid;
   gap: 0.875rem;
-  margin-top: auto;
-  padding: 0 0.625rem;
   font-size: 0.8125rem;
+}
+
+.updated {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.reconnect {
+  justify-self: start;
 }
 
 .status dt {
@@ -105,6 +136,7 @@
 }
 
 .status dd::before {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 2px;
@@ -121,9 +153,20 @@
 }
 
 .alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
   padding: 0.75rem var(--gutter);
-  background: #3a1a17;
-  color: #ffd5d0;
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+  font-size: 0.875rem;
+}
+
+.warnAlert {
+  background: #2b2210;
+  color: #fde3a7;
 }
 
 @media (max-width: 60rem) {
@@ -170,14 +213,30 @@
     font-size: 0.6875rem;
   }
 
-  .status {
+  .statusWrap {
     margin: 0;
     padding: 0;
   }
 
-  /* The other two states are on the Operations page. */
-  .status div:not(:first-child),
-  .status dt {
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .status dt,
+  .updated,
+  .reconnect {
     display: none;
+  }
+
+  .status div:not(:first-child) dd {
+    font-size: 0;
+    gap: 0;
+  }
+
+  .status div:not(:first-child) dd::before {
+    width: 10px;
+    height: 10px;
   }
 }

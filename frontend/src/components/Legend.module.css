@@ -60,13 +60,13 @@
 
 .legend [data-swatch='path'] {
   height: 3px;
-  background: var(--ok);
+  background: var(--accent);
 }
 
 .legend [data-swatch='code'] {
   width: 20px;
-  background: #1d3327;
-  outline: 1px solid var(--ok);
+  background: var(--accent-bg);
+  outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
 

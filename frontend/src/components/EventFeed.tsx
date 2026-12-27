@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { feed, type FeedKind } from '../lib/feed';
-import { clockTime } from '../lib/format';
+import { useMemo, useState } from 'react';
+import { clearFeed, feed, type FeedKind } from '../lib/feed';
+import { clockTime, count } from '../lib/format';
 import { useStore } from '../lib/store';
 import styles from './EventFeed.module.css';
 
@@ -16,12 +16,20 @@ const FILTERS: { kind: FeedKind | null; label: string }[] = [
 export function EventFeed() {
   const events = useStore(feed);
   const [kind, setKind] = useState<FeedKind | null>(null);
-  const shown = kind ? events.filter((event) => event.kind === kind) : events;
+  const shown = useMemo(() => (kind ? events.filter((event) => event.kind === kind) : events), [events, kind]);
 
   return (
     <section className={`panel ${styles.feed}`} aria-labelledby="feed-title">
       <div className={styles.head}>
-        <h2 id="feed-title">Event timeline</h2>
+        <div className={styles.titleBar}>
+          <h2 id="feed-title">Event timeline</h2>
+          <span className="badge">{count(shown.length)}</span>
+          {events.length > 0 && (
+            <button type="button" className={`button compact ${styles.clear}`} onClick={clearFeed}>
+              Clear
+            </button>
+          )}
+        </div>
         <p className="muted small">Buyers simulated on this page, plus database changes. Newest first. Colors match the filters.</p>
         <div className="choices" role="group" aria-label="Filter events">
           {FILTERS.map((filter) => (

@@ -12,23 +12,44 @@ export type Telemetry = {
   health: { ok: boolean; rtt: number; instance: string } | null;
   /** When the request for the current metrics was sent. */
   at: number;
+  /** When the most recent poll settled (succeeded or failed). */
+  lastAttemptAt: number;
   metricsFailed: boolean;
+  /** Human-readable reason for the latest metrics failure, if any. */
+  metricsError: string | null;
+  consecutiveFailures: number;
+  polling: boolean;
   samples: Sample[];
 };
 
 const MAX_SAMPLES = 900;
+export const POLL_INTERVAL_MS = 1500;
+export const STALE_AFTER_MS = 6000;
 
 export const telemetry = createStore<Telemetry>({
   items: null,
   metrics: null,
   health: null,
   at: 0,
+  lastAttemptAt: 0,
   metricsFailed: false,
+  metricsError: null,
+  consecutiveFailures: 0,
+  polling: false,
   samples: [],
 });
 
 let offset = 0;
 export const serverNow = () => Date.now() + offset;
+
+let activeController: AbortController | null = null;
+let inFlightPoll: Promise<void> | null = null;
+let pollSeq = 0;
+
+export function isMetricsStale(state: Pick<Telemetry, 'at' | 'metricsFailed'>, now = Date.now()): boolean {
+  if (state.metricsFailed) return true;
+  return state.at > 0 && now - state.at > STALE_AFTER_MS;
+}
 
 /**
  * Each reservation writes one stream entry. A payment or an expiry writes one more. The stream is
@@ -40,7 +61,23 @@ export function pendingSync({ dbOrders, streamLength }: Metrics): number | null 
   return streamLength >= synced ? streamLength - synced : null;
 }
 
-export const redisStock = (metrics: Metrics) => Object.values(metrics.items).reduce((sum, n) => sum + n, 0);
+export const redisStock = (metrics: Metrics) =>
+  Object.values(metrics.items ?? {}).reduce((sum, n) => sum + n, 0);
+
+function isValidMetrics(value: unknown): value is Metrics {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    Boolean(candidate.items) &&
+    typeof candidate.items === 'object' &&
+    typeof candidate.pendingHolds === 'number' &&
+    typeof candidate.dbOrderCount === 'number' &&
+    Boolean(candidate.dbOrders) &&
+    typeof candidate.dbOrders === 'object' &&
+    typeof candidate.streamLength === 'number' &&
+    typeof candidate.uptime === 'number'
+  );
+}
 
 function reportSync(before: Metrics, after: Metrics) {
   const added = after.dbOrderCount - before.dbOrderCount;
@@ -55,51 +92,116 @@ function reportSync(before: Metrics, after: Metrics) {
   report({ kind: 'sync', name: 'PostgreSQL updated', detail: parts.join(', '), source: 'Metrics poll' });
 }
 
-export async function poll() {
-  const at = Date.now();
-  const [health, metrics, items] = await Promise.all([
-    call<Health>('/health').then((answer) => ({ ...answer, rtt: Date.now() - at })),
-    call<Metrics>('/api/metrics'),
-    call<Item[]>('/api/items'),
-  ]);
+function describeMetricsError(status: number, timedOut?: boolean): string {
+  if (timedOut) return 'Metrics request timed out.';
+  if (status === 0) return 'Could not reach the API.';
+  return `Metrics returned HTTP ${status}.`;
+}
 
-  const serverTime = Date.parse(health.body?.ts ?? '');
-  if (Number.isFinite(serverTime)) offset = serverTime - (at + health.rtt / 2);
+export function abortPolling() {
+  pollSeq++;
+  activeController?.abort();
+  activeController = null;
+  inFlightPoll = null;
+  if (telemetry.get().polling) telemetry.set({ ...telemetry.get(), polling: false });
+}
 
-  const last = telemetry.get();
-  // Two polls can overlap; an older answer must not replace a newer one.
-  if (at < last.at) return;
-  const fresh = metrics.status === 200 ? metrics.body : null;
-  if (fresh && last.metrics) reportSync(last.metrics, fresh);
+export function poll(options: { force?: boolean } = {}): Promise<void> {
+  // Prevent overlapping polls during regular intervals.
+  if (inFlightPoll && !options.force) return inFlightPoll;
+  // A forced poll (manual retry / post-action refresh) cancels the obsolete request.
+  if (activeController) activeController.abort();
 
-  telemetry.set({
-    items: items.status === 200 && Array.isArray(items.body) ? items.body : last.items,
-    metrics: fresh ?? last.metrics,
-    health: { ok: health.status === 200, rtt: health.rtt, instance: health.body?.instance ?? '' },
-    at: fresh ? at : last.at,
-    metricsFailed: !fresh,
-    samples: fresh
-      ? [
-          ...last.samples,
-          { t: at, stock: redisStock(fresh), holds: fresh.pendingHolds, stream: fresh.streamLength },
-        ].slice(-MAX_SAMPLES)
-      : last.samples,
-  });
+  const controller = new AbortController();
+  const seq = ++pollSeq;
+  activeController = controller;
+  // Only flag user-initiated refreshes so background 1.5s polls never flicker buttons.
+  if (options.force) telemetry.set({ ...telemetry.get(), polling: true });
+
+  const run = (async () => {
+    const at = Date.now();
+    try {
+      const [health, metrics, items] = await Promise.all([
+        call<Health>('/health', { signal: controller.signal }).then((answer) => ({
+          ...answer,
+          rtt: Date.now() - at,
+        })),
+        call<Metrics>('/api/metrics', { signal: controller.signal }),
+        call<Item[]>('/api/items', { signal: controller.signal }),
+      ]);
+
+      // Ignore aborted or superseded polls so stale answers never overwrite newer ones.
+      if (controller.signal.aborted || seq !== pollSeq) return;
+
+      const serverTime = Date.parse(health.body?.ts ?? '');
+      if (Number.isFinite(serverTime)) offset = serverTime - (at + health.rtt / 2);
+
+      const last = telemetry.get();
+      const fresh = metrics.status === 200 && isValidMetrics(metrics.body) ? metrics.body : null;
+      if (fresh && last.metrics) reportSync(last.metrics, fresh);
+
+      telemetry.set({
+        items: items.status === 200 && Array.isArray(items.body) ? items.body : last.items,
+        metrics: fresh ?? last.metrics,
+        health: { ok: health.status === 200, rtt: health.rtt, instance: health.body?.instance ?? '' },
+        at: fresh ? at : last.at,
+        lastAttemptAt: Date.now(),
+        metricsFailed: !fresh,
+        metricsError: fresh ? null : describeMetricsError(metrics.status, metrics.timedOut),
+        consecutiveFailures: fresh ? 0 : last.consecutiveFailures + 1,
+        polling: false,
+        samples: fresh
+          ? [
+              ...last.samples,
+              { t: at, stock: redisStock(fresh), holds: fresh.pendingHolds, stream: fresh.streamLength },
+            ].slice(-MAX_SAMPLES)
+          : last.samples,
+      });
+    } finally {
+      if (seq === pollSeq) {
+        activeController = null;
+        inFlightPoll = null;
+        if (telemetry.get().polling) telemetry.set({ ...telemetry.get(), polling: false });
+      }
+    }
+  })();
+
+  inFlightPoll = run;
+  return run;
 }
 
 /** Stock and metrics have no push event, so they are polled while the tab is visible. */
 export function useTelemetryPolling() {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
+
+    const schedule = (delay = POLL_INTERVAL_MS) => {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(() => void loop(), delay);
+    };
+
     const loop = async () => {
       if (!document.hidden) await poll();
-      if (!stopped) timer = setTimeout(loop, 1500);
+      schedule(POLL_INTERVAL_MS);
     };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        abortPolling();
+      } else if (!stopped) {
+        void loop();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
     void loop();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      abortPolling();
     };
   }, []);
 }

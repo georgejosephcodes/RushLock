@@ -9,9 +9,19 @@
 .head {
   display: grid;
   gap: 0.25rem;
-  justify-items: start;
   padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--line);
+}
+
+.titleBar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.clear {
+  margin-left: auto;
 }
 
 .head > :last-child {

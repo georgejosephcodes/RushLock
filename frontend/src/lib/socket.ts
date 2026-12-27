@@ -7,12 +7,43 @@ export const socketState = createStore<SocketState>('connecting');
 
 export type OrderEvent = { type: 'reserved' | 'confirmed' | 'expired'; orderId: string };
 
+const MAX_SEEN_EVENTS = 2000;
+const CONNECT_TIMEOUT_MS = 3000;
+
 let socket: Socket | null = null;
+let lastToken: string | undefined;
 let watched: string[] = [];
 let listener: (event: OrderEvent) => void = () => {};
+const seenEvents = new Set<string>();
 
-export function onOrderEvent(next: typeof listener) {
+export function clearSeenEvents() {
+  seenEvents.clear();
+}
+
+function markSeen(type: OrderEvent['type'], orderId: string): boolean {
+  const key = `${type}:${orderId}`;
+  if (seenEvents.has(key)) return false;
+  if (seenEvents.size >= MAX_SEEN_EVENTS) {
+    const oldest = seenEvents.values().next().value;
+    if (oldest !== undefined) seenEvents.delete(oldest);
+  }
+  seenEvents.add(key);
+  return true;
+}
+
+export function onOrderEvent(next: typeof listener): () => void {
   listener = next;
+  return () => {
+    if (listener === next) listener = () => {};
+  };
+}
+
+export function disconnect() {
+  if (!socket) return;
+  socket.removeAllListeners();
+  socket.disconnect();
+  socket = null;
+  watched = [];
 }
 
 /**
@@ -22,13 +53,26 @@ export function onOrderEvent(next: typeof listener) {
  * Resolves when the connection succeeds or fails, or after three seconds.
  */
 export function connect(token?: string): Promise<void> {
-  socket?.disconnect();
+  if (socket) {
+    socket.removeAllListeners();
+    socket.disconnect();
+  }
+  lastToken = token;
   watched = [];
   socketState.set('connecting');
-  const next = io(API_ORIGIN || window.location.origin, { auth: token ? { token } : {}, forceNew: true });
+  const origin = API_ORIGIN || (typeof window !== 'undefined' ? window.location.origin : '');
+  const next = io(origin, {
+    auth: token ? { token } : {},
+    forceNew: true,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 10_000,
+  });
   socket = next;
 
   next.on('connect', () => {
+    if (socket !== next) return;
     socketState.set('connected');
     watched.forEach((userId) => next.emit('subscribe', { userId }));
   });
@@ -39,20 +83,38 @@ export function connect(token?: string): Promise<void> {
     if (socket === next) socketState.set(error.message === 'Unauthorized' ? 'unauthorized' : 'offline');
   });
   for (const type of ['reserved', 'confirmed', 'expired'] as const) {
-    next.on(`order:${type}`, ({ orderId }: { orderId: string }) => listener({ type, orderId }));
+    next.on(`order:${type}`, (payload: { orderId?: unknown }) => {
+      if (socket !== next) return;
+      if (!payload || typeof payload.orderId !== 'string' || !payload.orderId) return;
+      if (!markSeen(type, payload.orderId)) return;
+      listener({ type, orderId: payload.orderId });
+    });
   }
   return new Promise((resolve) => {
-    next.once('connect', resolve);
-    next.once('connect_error', () => resolve());
-    setTimeout(resolve, 3000);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      next.off('connect', finish);
+      next.off('connect_error', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, CONNECT_TIMEOUT_MS);
+    next.once('connect', finish);
+    next.once('connect_error', finish);
   });
+}
+
+export function reconnect(): Promise<void> {
+  return connect(lastToken);
 }
 
 /** Resolves when the server has joined every room, or after two seconds without live events. */
 export function watch(userIds: string[]): Promise<void> {
   watched = userIds;
   const current = socket;
-  if (!current?.connected) return Promise.resolve();
+  if (!current?.connected || userIds.length === 0) return Promise.resolve();
   return new Promise((resolve) => {
     let joined = 0;
     const finish = () => {

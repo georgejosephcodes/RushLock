@@ -77,6 +77,12 @@
   vector-effect: non-scaling-stroke;
 }
 
+.plot .area {
+  fill: var(--stroke);
+  fill-opacity: 0.08;
+  stroke: none;
+}
+
 .cursor {
   position: absolute;
   top: 0;
