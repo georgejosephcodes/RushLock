@@ -127,7 +127,12 @@ export function EngineeringPage() {
       </div>
 
       <section aria-labelledby="bench-title">
-        <h2 id="bench-title">Measured: 10,000 requests for 100 units</h2>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.625rem' }}>
+          <h2 id="bench-title">Measured: 10,000 requests for 100 units</h2>
+          <span className="badge" data-tone="derived">
+            Benchmark (README)
+          </span>
+        </div>
         <p className={`muted ${styles.lead}`}>
           Results from the project README, run on one local machine with 200 connections. They are not live, and your
           machine will give different numbers.

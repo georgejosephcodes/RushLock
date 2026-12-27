@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { Legend } from '../components/Legend';
-import { count } from '../lib/format';
+import { clockTime, count } from '../lib/format';
 import { useStore } from '../lib/store';
 import { flows, links, parts, scripts, type Part } from '../lib/system';
 import { redisStock, telemetry } from '../lib/telemetry';
@@ -182,7 +182,7 @@ function Diagram({ selected, onSelect, active }: DiagramProps) {
 
 function Detail({ part }: { part: Part }) {
   return (
-    <div className={`panel ${styles.detail}`} aria-live="polite">
+    <div key={part.id} className={`panel ${styles.detail}`} aria-live="polite">
       <h3>{part.name}</h3>
       <p>{part.what}</p>
       <dl>
@@ -222,14 +222,22 @@ function Detail({ part }: { part: Part }) {
 }
 
 function Lifecycle() {
-  const { metrics } = useStore(telemetry);
+  const { metrics, at, metricsFailed } = useStore(telemetry);
   const show = (value: number | undefined) => (metrics ? count(value ?? 0) : '–');
   return (
     <section aria-labelledby="life-title">
-      <h2 id="life-title">Life of a unit</h2>
+      <div className={styles.bar}>
+        <h2 id="life-title">Life of a unit</h2>
+        {metrics && (
+          <span className="badge" data-tone={metricsFailed ? 'stale' : 'live'}>
+            {metricsFailed ? 'Stale' : 'Live'}
+          </span>
+        )}
+      </div>
       <p className={`muted ${styles.flowText}`}>
-        A unit is always in exactly one of three places. Numbers are live, across all items. To follow single orders, open
-        a buyer in the <Link to="/simulator">simulator</Link>.
+        A unit is always in exactly one of three places. Numbers are live across all items
+        {at > 0 ? ` (read at ${clockTime(at)})` : ''}.
+        To follow single orders, open a buyer in the <Link to="/simulator">simulator</Link>.
       </p>
       <div className={styles.life}>
         <State tone="available" name="Available" value={show(metrics ? redisStock(metrics) : 0)} />

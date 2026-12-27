@@ -86,7 +86,7 @@
   }
 
   .item option::checkmark {
-    color: var(--ok);
+    color: var(--accent-text);
   }
 }
 
@@ -112,7 +112,7 @@
 }
 
 .error {
-  color: #ff9e94;
+  color: var(--bad-text);
 }
 
 .error:empty {
@@ -159,6 +159,58 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
+  padding: 1.25rem;
+}
+
+.narrative {
+  max-width: 68ch;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.resultHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.recheck {
+  margin-left: auto;
+}
+
+.progress {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--raised);
+}
+
+.progress span {
+  height: 100%;
+  transition: width 180ms var(--ease-out);
+}
+
+.progress span[data-tone='ok'] {
+  background: var(--ok);
+}
+
+.progress span[data-tone='refused'] {
+  background: var(--refused);
+}
+
+.progress span[data-tone='bad'] {
+  background: var(--bad);
+}
+
+.progress span[data-tone='wait'] {
+  background: var(--pending);
 }
 
 .outcome {
@@ -234,20 +286,37 @@
 
 .facts {
   display: grid;
-  grid-template-columns: repeat(8, auto);
-  gap: 0.75rem 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--line);
+}
+
+.facts div {
+  padding: 0.75rem 1rem;
+  background: var(--bg);
 }
 
 .facts dt {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
 }
 
 .facts dd {
+  margin-top: 0.125rem;
+  font-size: 1.125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.facts [data-tone='ok'] dd {
+  color: var(--ok-text);
+}
+
+.facts [data-tone='bad'] dd {
+  color: var(--bad-text);
 }
 
 @media (max-width: 80rem) {

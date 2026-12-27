@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { Legend } from '../components/Legend';
 import {
@@ -15,14 +15,42 @@ import {
   taken,
   type AdminItem,
   type SecurityReport,
+  type StockUpdateResult,
 } from '../lib/admin';
-import { count, plural } from '../lib/format';
+import { count, duration, plural } from '../lib/format';
 import { useStore } from '../lib/store';
 import { serverNow } from '../lib/telemetry';
+import { notify } from '../lib/toast';
+import { useDebouncedValue } from '../lib/useDebouncedValue';
 import styles from './AdminPage.module.css';
 
+function SessionBadge({ expiresAt }: { expiresAt: number | null }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!expiresAt) return;
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [expiresAt]);
+
+  if (!expiresAt) return null;
+  const remaining = expiresAt - now;
+  if (remaining <= 0) {
+    return (
+      <span className={styles.sessionBadge} data-tone="warn">
+        Session ending
+      </span>
+    );
+  }
+  const low = remaining < 5 * 60_000;
+  return (
+    <span className={styles.sessionBadge} data-tone={low ? 'warn' : 'ok'}>
+      Session: {remaining < 60_000 ? duration(remaining) : `${Math.ceil(remaining / 60_000)}m left`}
+    </span>
+  );
+}
+
 export function AdminPage() {
-  const { token } = useStore(session);
+  const { token, expiresAt } = useStore(session);
   const [view, setView] = useState<'items' | 'security'>('items');
   return (
     <div className="page">
@@ -34,6 +62,7 @@ export function AdminPage() {
         </div>
         {token && (
           <div className={styles.actions}>
+            <SessionBadge expiresAt={expiresAt} />
             <div className="choices" role="group" aria-label="Admin section">
               <button type="button" aria-pressed={view === 'items'} onClick={() => setView('items')}>
                 Items
@@ -53,11 +82,12 @@ export function AdminPage() {
   );
 }
 
-function explain(status: number, code: string | undefined, retryAfter: number | undefined) {
+function explain(status: number, code: string | undefined, retryAfter: number | undefined, timedOut?: boolean) {
   if (status === 429) return `Too many attempts. Wait ${plural(retryAfter ?? 5, 'second')}, then try again.`;
   if (code === 'WRONG_CODE') return 'That code is not right. Check SECURITY_CODE in backend/.env.';
   if (code === 'DISABLED') return 'This page is turned off. Set SECURITY_CODE in backend/.env and restart the API.';
   if (status === 404) return 'This API has no admin page yet. Restart the backend with the latest code.';
+  if (timedOut) return 'The request timed out. Try again.';
   return 'The API did not answer. Check that the backend is running, then try again.';
 }
 
@@ -77,13 +107,18 @@ function Gate() {
       return;
     }
     setBusy(true);
-    const { status, body } = await openSession(code.trim());
+    const { status, body, timedOut } = await openSession(code.trim());
     setBusy(false);
     if (status === 201 && body?.token) {
-      session.set({ token: body.token, notice: '' });
+      const expiresAt =
+        typeof body.expiresInSeconds === 'number' && body.expiresInSeconds > 0
+          ? Date.now() + body.expiresInSeconds * 1000
+          : null;
+      session.set({ token: body.token, expiresAt, notice: '' });
+      notify('Admin session opened.', 'ok');
       return;
     }
-    setError(explain(status, body?.status, body?.retryAfter));
+    setError(explain(status, body?.status, body?.retryAfter, timedOut));
     input.current?.focus();
   };
 
@@ -91,7 +126,13 @@ function Gate() {
     <form className={`panel ${styles.gate}`} onSubmit={(event) => void submit(event)} noValidate>
       <Icon name="admin" size={28} />
       <h2>This page is locked</h2>
-      <p className="muted">{notice || 'Enter the access code to manage items.'}</p>
+      {notice ? (
+        <p className={styles.notice} role="status">
+          {notice}
+        </p>
+      ) : (
+        <p className="muted">Enter the access code to manage items. The session stays in memory only.</p>
+      )}
       <label htmlFor="access-code">Access code</label>
       <input
         ref={input}
@@ -133,67 +174,102 @@ function age(createdAt: string, now: number) {
   return hours < 24 ? `${plural(hours, 'hour')} ago` : `${plural(Math.floor(hours / 24), 'day')} ago`;
 }
 
+function TableSkeleton() {
+  return (
+    <div className={styles.skeleton} role="status" aria-label="Loading items">
+      {Array.from({ length: 5 }, (_, i) => (
+        <div key={i} className="skeleton-line" />
+      ))}
+    </div>
+  );
+}
+
 function Items() {
   const [items, setItems] = useState<AdminItem[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [mutating, setMutating] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query.trim().toLowerCase(), 180);
   /** Items waiting for confirmation. */
   const [doomed, setDoomed] = useState<AdminItem[]>([]);
   const [editing, setEditing] = useState<AdminItem | null>(null);
   const [message, setMessage] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
-    const next = await getItems();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    const next = await getItems(controller.signal);
+    if (controller.signal.aborted) return;
+    setLoading(false);
     setFailed(!next);
     if (next) setItems(next);
   }, []);
 
   useEffect(() => {
     void load();
+    return () => abortRef.current?.abort();
   }, [load]);
+
+  const now = serverNow();
+  const current = FILTERS.find(({ id }) => id === filter)!;
+  const shown = useMemo(() => {
+    if (!items) return [];
+    return items.filter((item) => {
+      if (!current.test(item, now)) return false;
+      if (!debouncedQuery) return true;
+      return item.title.toLowerCase().includes(debouncedQuery) || item.id.toLowerCase().includes(debouncedQuery);
+    });
+  }, [items, current, now, debouncedQuery]);
 
   if (!items) {
     return failed ? (
-      <div>
-        <p>The items did not load.</p>
+      <div className={`panel ${styles.errorState}`}>
+        <p>The items did not load. Check that the API is reachable and try again.</p>
         <button type="button" className="button" onClick={() => void load()}>
           Try again
         </button>
       </div>
     ) : (
-      <p className="muted" role="status">
-        Loading items…
-      </p>
+      <TableSkeleton />
     );
   }
 
-  const now = serverNow();
-  const current = FILTERS.find(({ id }) => id === filter)!;
-  const shown = items.filter((item) => current.test(item, now));
   // Bulk deletion never takes a unit away from a buyer who is still paying.
   const deletable = shown.filter((item) => item.held === 0);
   const kept = shown.length - deletable.length;
 
   const remove = async () => {
+    setMutating(true);
     const result = await deleteItems(doomed.map((item) => item.id));
+    setMutating(false);
     setDoomed([]);
-    setMessage(
-      result.complete
-        ? `${plural(result.items, 'item')} deleted.`
-        : `Deletion stopped after ${plural(result.items, 'item')}. The rest are unchanged or can be deleted again.`,
-    );
+    const text = result.complete
+      ? `${plural(result.items, 'item')} deleted.`
+      : `Deletion stopped after ${plural(result.items, 'item')}. The rest are unchanged or can be deleted again.`;
+    setMessage(text);
+    notify(text, result.complete ? 'ok' : 'warn');
     await load();
   };
 
-  const saveStock = async (item: AdminItem, total: number) => {
-    const saved = await setTotalStock(item.id, total);
-    setEditing(null);
-    setMessage(
-      saved
-        ? `“${item.title}” now has ${plural(total, 'unit')} in total.`
-        : `The stock of “${item.title}” was not confirmed as changed. Check the list, then try again.`,
-    );
-    await load();
+  const saveStock = async (item: AdminItem, total: number): Promise<StockUpdateResult> => {
+    setMutating(true);
+    const result = await setTotalStock(item.id, total);
+    setMutating(false);
+    if (result.ok) {
+      setEditing(null);
+      const text = `“${item.title}” now has ${plural(total, 'unit')} in total.`;
+      setMessage(text);
+      notify(text, 'ok');
+      await load();
+    } else if (result.expired) {
+      setEditing(null);
+    }
+    return result;
   };
 
   return (
@@ -208,33 +284,87 @@ function Items() {
           ))}
         </div>
         <div className={styles.actions}>
-          <button type="button" className="button compact" onClick={() => void load()}>
-            Refresh
-          </button>
           <button
             type="button"
-            className={`button compact ${styles.danger}`}
-            disabled={deletable.length === 0}
-            onClick={() => setDoomed(deletable)}
+            className="button compact"
+            disabled={loading || mutating}
+            onClick={() => void load()}
           >
-            {deletable.length === 0
-              ? 'Nothing to delete'
-              : deletable.length === 1
-                ? 'Delete this item'
-                : `Delete these ${count(deletable.length)} items`}
+            {loading ? 'Refreshing…' : 'Refresh'}
           </button>
+          {shown.length === 0 ? (
+            <button type="button" className={`button compact ${styles.danger}`} disabled>
+              Nothing to delete
+            </button>
+          ) : (
+            <>
+              {deletable.length > 0 && (
+                <button
+                  type="button"
+                  className={`button compact ${styles.danger}`}
+                  disabled={mutating}
+                  onClick={() => setDoomed(deletable)}
+                >
+                  {deletable.length === 1
+                    ? 'Delete this item'
+                    : kept > 0
+                      ? `Delete ${count(deletable.length)} without holds`
+                      : `Delete these ${count(deletable.length)} items`}
+                </button>
+              )}
+              {kept > 0 && (
+                <button
+                  type="button"
+                  className={`button compact ${styles.danger}`}
+                  disabled={mutating}
+                  onClick={() => setDoomed(shown)}
+                >
+                  {shown.length === 1
+                    ? 'Delete item (held)'
+                    : `Delete all ${count(shown.length)} (includes held)`}
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
-      <p className="muted small">
-        {current.help}
-        {kept > 0 && ` ${plural(kept, 'item')} with units on hold ${kept === 1 ? 'is' : 'are'} kept by the bulk button.`}
-      </p>
+
+      <div className={styles.toolbar}>
+        <div className={styles.search}>
+          <label htmlFor="admin-search" className="visually-hidden">
+            Search items by title or ID
+          </label>
+          <input
+            id="admin-search"
+            type="search"
+            placeholder="Filter by title or ID…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <button type="button" className="button compact" onClick={() => setQuery('')}>
+              Clear
+            </button>
+          )}
+        </div>
+        <p className="muted small">
+          {current.help}
+          {kept > 0 && ` ${plural(kept, 'item')} still ${kept === 1 ? 'has' : 'have'} units on hold — deleting them cancels active holds.`}
+        </p>
+      </div>
+
       <p className={styles.message} role="status">
         {failed ? 'The list could not be refreshed. It may be out of date.' : message}
       </p>
 
       {shown.length === 0 ? (
-        <p className={styles.empty}>{items.length === 0 ? 'No items yet.' : 'No items in this group.'}</p>
+        <p className={styles.empty}>
+          {items.length === 0
+            ? 'No items yet. Launch a simulation to create one, or seed via POST /api/items with x-admin-token.'
+            : debouncedQuery
+              ? 'No items match your search.'
+              : 'No items in this group.'}
+        </p>
       ) : (
         <table className={styles.table}>
           <thead>
@@ -269,12 +399,17 @@ function Items() {
                     <button
                       type="button"
                       className="button compact"
-                      disabled={item.stock === null}
+                      disabled={item.stock === null || mutating}
                       onClick={() => setEditing(item)}
                     >
                       Edit stock<span className="visually-hidden"> of {item.title}</span>
                     </button>
-                    <button type="button" className="button compact" onClick={() => setDoomed([item])}>
+                    <button
+                      type="button"
+                      className="button compact"
+                      disabled={mutating}
+                      onClick={() => setDoomed([item])}
+                    >
                       Delete<span className="visually-hidden"> {item.title}</span>
                     </button>
                   </div>
@@ -284,6 +419,10 @@ function Items() {
           </tbody>
         </table>
       )}
+      <p className={`muted small ${styles.note}`}>
+        Standalone item creation uses <code>POST /api/items</code> with <code>x-admin-token</code>; it is not exposed
+        through this browser session.
+      </p>
       {editing && <EditStock item={editing} onCancel={() => setEditing(null)} onSave={saveStock} />}
       {doomed.length > 0 && <Confirm items={doomed} onCancel={() => setDoomed([])} onConfirm={remove} />}
     </section>
@@ -293,17 +432,34 @@ function Items() {
 type EditStockProps = {
   item: AdminItem;
   onCancel: () => void;
-  onSave: (item: AdminItem, total: number) => Promise<void>;
+  onSave: (item: AdminItem, total: number) => Promise<StockUpdateResult>;
 };
+
+const MAX_STOCK = 1_000_000;
 
 function EditStock({ item, onCancel, onSave }: EditStockProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(String(item.total_stock));
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => dialog.current?.showModal(), []);
 
   const used = taken(item);
-  const left = value === '' ? NaN : Number(value) - used;
+  const parsed = value.trim() === '' ? NaN : Number(value);
+  const isValidInt = Number.isInteger(parsed);
+  const validationError =
+    value.trim() === ''
+      ? 'Enter a total stock number.'
+      : !isValidInt
+        ? 'Total units must be a whole number.'
+        : parsed < used
+          ? `Cannot be below ${count(used)} (units already held or sold).`
+          : parsed > MAX_STOCK
+            ? `Cannot exceed ${count(MAX_STOCK)}.`
+            : '';
+  const left = !validationError ? parsed - used : NaN;
+  const delta = isValidInt ? parsed - item.total_stock : 0;
+  const unchanged = isValidInt && parsed === item.total_stock;
 
   return (
     <dialog
@@ -316,11 +472,24 @@ function EditStock({ item, onCancel, onSave }: EditStockProps) {
       }}
     >
       <form
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
+          if (validationError) {
+            setError(validationError);
+            return;
+          }
+          if (unchanged) {
+            onCancel();
+            return;
+          }
+          setError('');
           setBusy(true);
-          void onSave(item, Number(value));
+          void onSave(item, parsed).then((result) => {
+            setBusy(false);
+            if (!result.ok && !result.expired) setError(result.error);
+          });
         }}
       >
         <h2 id="stock-title">Edit stock of “{item.title}”</h2>
@@ -329,22 +498,30 @@ function EditStock({ item, onCancel, onSave }: EditStockProps) {
           id="total-stock"
           type="number"
           min={used}
-          max={1_000_000}
+          max={MAX_STOCK}
           step={1}
           required
           autoFocus
           value={value}
-          aria-describedby="stock-help"
-          onChange={(event) => setValue(event.target.value)}
+          aria-invalid={Boolean(error || validationError)}
+          aria-describedby="stock-help stock-error"
+          onChange={(event) => {
+            setValue(event.target.value);
+            setError('');
+          }}
         />
         <p id="stock-help" className="muted small">
-          {count(used)} held or sold, {left >= 0 ? count(left) : '–'} left to sell after saving.
+          {count(used)} held or sold, {Number.isFinite(left) ? count(left) : '–'} left to sell after saving
+          {!validationError && delta !== 0 ? ` (${delta > 0 ? '+' : ''}${count(delta)} change)` : ''}.
+        </p>
+        <p id="stock-error" className={styles.error} role="alert">
+          {error || validationError}
         </p>
         <div className={styles.actions}>
           <button type="button" className="button" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className="button primary" disabled={busy}>
+          <button type="submit" className="button primary" disabled={busy || Boolean(validationError) || unchanged}>
             {busy ? 'Saving…' : 'Save stock'}
           </button>
         </div>
@@ -410,27 +587,65 @@ function Confirm({ items, onCancel, onConfirm }: ConfirmProps) {
 function Report() {
   const [report, setReport] = useState<SecurityReport | null>(null);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    void getSecurityReport().then((next) => {
-      setReport(next);
-      setFailed(!next);
-    });
+  const [loading, setLoading] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    const next = await getSecurityReport(controller.signal);
+    if (controller.signal.aborted) return;
+    setLoading(false);
+    setFailed(!next);
+    if (next) setReport(next);
   }, []);
 
+  useEffect(() => {
+    void load();
+    return () => abortRef.current?.abort();
+  }, [load]);
+
   if (!report) {
-    return <p role="status">{failed ? 'The report did not load. Open this section again to retry.' : 'Loading report…'}</p>;
+    return failed ? (
+      <div className={`panel ${styles.errorState}`}>
+        <p>The security report did not load.</p>
+        <button type="button" className="button" onClick={() => void load()}>
+          Try again
+        </button>
+      </div>
+    ) : (
+      <TableSkeleton />
+    );
   }
+
   const warnings = report.checks.filter((check) => check.state === 'warn').length;
+  const protectedCount = report.checks.length - warnings;
   return (
     <section aria-labelledby="report-title">
-      <h2 id="report-title">
-        {warnings === 0
-          ? 'Nothing needs attention'
-          : `${warnings} of ${report.checks.length} need attention before going public`}
-      </h2>
+      <div className={styles.bar}>
+        <h2 id="report-title">
+          {warnings === 0
+            ? 'Nothing needs attention'
+            : `${warnings} of ${report.checks.length} need attention before going public`}
+        </h2>
+        <div className={styles.actions}>
+          <span className="badge">{report.environment}</span>
+          <button type="button" className="button compact" disabled={loading} onClick={() => void load()}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
+      </div>
       <p className={`muted ${styles.lead}`}>
-        Read from the running server in {report.environment} mode. Secret values are never shown.
+        Read from the running server. {count(protectedCount)} protected, {count(warnings)} needing attention. Secret
+        values are never shown.
       </p>
+      {failed && (
+        <p className={styles.error} role="alert">
+          Could not refresh the report. Showing the previous snapshot.
+        </p>
+      )}
       <Legend
         title="Status"
         items={[

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EventFeed } from '../components/EventFeed';
 import { Icon } from '../components/Icon';
 import { Lanes } from '../components/Lanes';
 import { NumberField } from '../components/NumberField';
 import { UnitGrid } from '../components/UnitGrid';
-import { count, millis } from '../lib/format';
+import { clockTime, count, millis } from '../lib/format';
 import { tally, verify, type Run } from '../lib/run';
 import {
   config,
@@ -20,7 +20,7 @@ import {
 } from '../lib/simulator';
 import { connect, socketState } from '../lib/socket';
 import { useStore } from '../lib/store';
-import { serverNow, telemetry } from '../lib/telemetry';
+import { poll, serverNow, telemetry } from '../lib/telemetry';
 import styles from './SimulatorPage.module.css';
 
 const PRESETS: { label: string; set: Partial<Config> }[] = [
@@ -180,6 +180,7 @@ function Controls() {
           : demo
             ? 'Each run gets its own item. The API server sends the requests, because a browser cannot open enough connections at once.'
             : 'Each run adds an item to the database. You can delete old ones on the Admin page.'}
+        {' '}“Payments that fail” is simulated locally on this page — nothing is sent to the API for declined payments.
         {socket !== 'connected' && !(demo && socket === 'unauthorized') && ' Live events are not connected, so expiries will not appear on their own.'}
       </p>
       <TokenEntry />
@@ -276,27 +277,73 @@ function Result({ run }: { run: Run }) {
     section.current?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
   }, []);
   const hint = hintFor(run);
-  const { metrics, at } = useStore(telemetry);
-  const totals = tally(run.lanes);
+  const { metrics, at, polling } = useStore(telemetry);
+  const totals = useMemo(() => tally(run.lanes), [run.lanes]);
   const stock = metrics?.items[run.itemId];
   const verdict = verify(run, stock, at, Date.now(), serverNow());
   const settled = verdict === 'conserved' || verdict === 'mismatch';
   const tone = verdict === 'conserved' ? 'ok' : verdict === 'mismatch' ? 'bad' : 'wait';
+  const stateLabel = !run.finished ? 'Running' : run.problem ? 'Interrupted' : 'Complete';
+  const stateTone = !run.finished ? 'local' : run.problem ? 'stale' : 'live';
+  const totalBuyers = run.lanes.length;
+  const rejected = totals.soldOut + totals.otherRefused;
+  const oversold = Math.max(0, totals.held + totals.confirmed - run.units);
+  const throughput = totals.answered > 0 && totals.elapsed > 0 ? Math.round((totals.answered / totals.elapsed) * 1000) : null;
+  const pct = (value: number) => `${Math.min(100, (value / Math.max(1, totalBuyers)) * 100)}%`;
+
+  const narrative = !run.finished
+    ? `Dispatching ${count(totalBuyers)} concurrent checkout requests to reserve ${count(run.units)} unit${run.units === 1 ? '' : 's'}. Redis executes reserve_stock.lua atomically one request at a time — ${count(totals.answered)} answered so far (${count(totals.reserved)} reserved, ${count(rejected)} rejected).`
+    : run.problem
+      ? `Run stopped early. ${count(totals.reserved)} request${totals.reserved === 1 ? '' : 's'} already succeeded and hold real inventory; check the equation below against Redis.`
+      : `Burst finished in ${millis(totals.elapsed)} (peak ${count(totals.peak)} in flight). Redis granted ${count(totals.reserved)} hold${totals.reserved === 1 ? '' : 's'} and refused ${count(rejected)} request${rejected === 1 ? '' : 's'} without touching PostgreSQL on the hot path.${totals.confirmed > 0 ? ` ${count(totals.confirmed)} confirmed.` : ''}${totals.expired > 0 ? ` ${count(totals.expired)} expired and returned to stock.` : ''}`;
 
   const facts = [
-    { label: 'Requests answered', value: `${count(totals.answered)} of ${count(run.lanes.length)}` },
-    { label: 'Most in flight at once', value: count(totals.peak) },
-    { label: 'Sold out (409)', value: count(totals.soldOut) },
-    { label: 'Other refusals', value: count(totals.otherRefused) },
-    { label: 'Failed', value: count(totals.failed) },
-    { label: 'Total time', value: totals.answered ? millis(totals.elapsed) : '–' },
-    { label: 'Median answer', value: totals.p50 === null ? '–' : millis(totals.p50) },
-    { label: '99th percentile', value: totals.p99 === null ? '–' : millis(totals.p99) },
+    { label: 'Reserved (202)', value: count(totals.reserved), tone: 'ok' as const },
+    { label: 'Rejected (409/429)', value: count(rejected), tone: undefined },
+    { label: 'Oversold units', value: count(oversold), tone: oversold > 0 ? ('bad' as const) : ('ok' as const) },
+    { label: 'Server errors / failed', value: count(totals.failed), tone: totals.failed > 0 ? ('bad' as const) : undefined },
+    { label: 'Throughput', value: throughput === null ? '–' : `${count(throughput)} req/s`, tone: undefined },
+    { label: 'Median (p50)', value: totals.p50 === null ? '–' : millis(totals.p50), tone: undefined },
+    { label: 'Tail (p99)', value: totals.p99 === null ? '–' : millis(totals.p99), tone: undefined },
+    { label: 'Most in flight', value: count(totals.peak), tone: undefined },
   ];
 
   return (
-    <section ref={section} className={styles.result} aria-labelledby="result-title">
-      <h2 id="result-title">{run.itemTitle}</h2>
+    <section ref={section} className={`panel ${styles.result}`} aria-labelledby="result-title">
+      <div className={styles.resultHead}>
+        <h2 id="result-title">{run.itemTitle}</h2>
+        <span className="badge" data-tone={stateTone}>
+          {stateLabel}
+        </span>
+        {at > 0 && <span className="muted small">Redis checked at {clockTime(at)}</span>}
+        <button
+          type="button"
+          className={`button compact ${styles.recheck}`}
+          disabled={polling}
+          onClick={() => void poll({ force: true })}
+        >
+          Re-check Redis
+        </button>
+      </div>
+
+      <p className={styles.narrative} aria-live="polite">
+        {narrative}
+      </p>
+
+      <div
+        className={styles.progress}
+        role="progressbar"
+        aria-label="Simulation request progress"
+        aria-valuemin={0}
+        aria-valuemax={totalBuyers}
+        aria-valuenow={totals.answered}
+        aria-valuetext={`${count(totals.answered)} of ${count(totalBuyers)} answered`}
+      >
+        {totals.reserved > 0 && <span data-tone="ok" style={{ width: pct(totals.reserved) }} />}
+        {rejected > 0 && <span data-tone="refused" style={{ width: pct(rejected) }} />}
+        {totals.failed > 0 && <span data-tone="bad" style={{ width: pct(totals.failed) }} />}
+        {totals.inFlight > 0 && <span data-tone="wait" style={{ width: pct(totals.inFlight) }} />}
+      </div>
       {run.problem && <p className={styles.error}>{run.problem}</p>}
       {hint && <p className={styles.error}>{hint}</p>}
       <div className={styles.outcome}>
@@ -304,7 +351,7 @@ function Result({ run }: { run: Run }) {
           <dl className={styles.equation}>
             <div data-tone="available">
               <dd>{settled ? count(stock!) : '…'}</dd>
-              <dt>left in Redis</dt>
+              <dt>available</dt>
             </div>
             <span aria-hidden="true">+</span>
             <div data-tone="held">
@@ -319,7 +366,7 @@ function Result({ run }: { run: Run }) {
             <span aria-hidden="true">{verdict === 'mismatch' ? '≠' : '='}</span>
             <div>
               <dd>{count(run.units)}</dd>
-              <dt>at the start</dt>
+              <dt>initial stock</dt>
             </div>
           </dl>
           <p className={styles.verdict} data-tone={tone} role="status">
@@ -327,23 +374,17 @@ function Result({ run }: { run: Run }) {
             {VERDICT[verdict]}
             {verdict === 'mismatch' && !run.ownsItem && ' Someone else may be buying this item too.'}
           </p>
-          {totals.declined > 0 && (
-            <p className="muted small">
-              {count(totals.declined)} {totals.declined === 1 ? 'payment was' : 'payments were'} declined. Those units stay
-              held until the buyer pays or the hold ends.
-            </p>
-          )}
-          {totals.expired > 0 && (
-            <p className="muted small">
-              {count(totals.expired)} {totals.expired === 1 ? 'hold' : 'holds'} expired and returned to stock.
-            </p>
-          )}
+          <p className="muted small">
+            {count(totals.answered)} of {count(totalBuyers)} answered in {totals.answered ? millis(totals.elapsed) : '–'}
+            {totals.expired > 0 ? ` · ${count(totals.expired)} reclaimed after hold expiry` : ''}
+            {totals.declined > 0 ? ` · ${count(totals.declined)} locally declined (still held)` : ''}
+          </p>
         </div>
         <UnitGrid run={run} />
       </div>
       <dl className={styles.facts}>
-        {facts.map(({ label, value }) => (
-          <div key={label}>
+        {facts.map(({ label, value, tone: factTone }) => (
+          <div key={label} data-tone={factTone}>
             <dt>{label}</dt>
             <dd>{value}</dd>
           </div>

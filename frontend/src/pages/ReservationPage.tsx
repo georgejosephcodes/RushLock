@@ -56,6 +56,17 @@ function stateAfter(example: Case, last: number) {
   ];
 }
 
+const PIPELINE: { label: string; scope: 'sync' | 'async'; steps: StepId[] }[] = [
+  { label: 'Replay check', scope: 'sync', steps: ['replay'] },
+  { label: '1/user cap', scope: 'sync', steps: ['cap'] },
+  { label: 'Stock check', scope: 'sync', steps: ['stock'] },
+  { label: 'DECR + buyer', scope: 'sync', steps: ['take'] },
+  { label: 'Redis TIME', scope: 'sync', steps: ['time'] },
+  { label: 'Hold + expiry', scope: 'sync', steps: ['hold', 'expiry'] },
+  { label: 'Stream XADD', scope: 'sync', steps: ['event', 'mapping'] },
+  { label: 'PG write-behind', scope: 'async', steps: [] },
+];
+
 export function ReservationPage() {
   const [example, setExample] = useState(CASES[0]);
   const [index, setIndex] = useState(0);
@@ -115,6 +126,24 @@ export function ReservationPage() {
           />
           <p className="muted small">Crossed-out steps do not run in the chosen example.</p>
         </div>
+
+        <ol className={styles.pipeline} aria-label="Reservation execution stages">
+          {PIPELINE.map(({ label, scope, steps: stageSteps }) => {
+            const active = stageSteps.includes(step.id);
+            const reachable = scope === 'async' || stageSteps.some((id) => steps.findIndex((s) => s.id === id) <= last);
+            return (
+              <li
+                key={label}
+                data-scope={scope}
+                data-active={active}
+                data-skipped={!reachable}
+              >
+                <span>{label}</span>
+                <small>{scope === 'sync' ? 'Redis Lua' : 'Async worker'}</small>
+              </li>
+            );
+          })}
+        </ol>
 
         <div className={styles.explorer}>
           <ol className={styles.steps}>
