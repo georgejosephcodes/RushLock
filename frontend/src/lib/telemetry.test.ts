@@ -140,5 +140,20 @@ describe('telemetry polling', () => {
     expect(isMetricsStale({ at: 1000, metricsFailed: false }, 1000)).toBe(false);
     expect(isMetricsStale({ at: 1000, metricsFailed: false }, 1000 + 7000)).toBe(true);
   });
+
+  test('keeps API healthy when /health is blocked but /api/metrics returns 200', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.endsWith('/health')) throw new TypeError('Failed to fetch');
+        if (input.endsWith('/api/metrics')) return okJson(baseMetrics(3, 0, 1));
+        return okJson([]);
+      }),
+    );
+
+    await poll();
+    expect(telemetry.get().health?.ok).toBe(true);
+    expect(telemetry.get().metricsFailed).toBe(false);
+  });
 });
 

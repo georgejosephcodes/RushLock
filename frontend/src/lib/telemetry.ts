@@ -126,7 +126,10 @@ export function poll(options: { force?: boolean } = {}): Promise<void> {
           ...answer,
           rtt: Date.now() - at,
         })),
-        call<Metrics>('/api/metrics', { signal: controller.signal }),
+        call<Metrics>('/api/metrics', { signal: controller.signal }).then((answer) => ({
+          ...answer,
+          rtt: Date.now() - at,
+        })),
         call<Item[]>('/api/items', { signal: controller.signal }),
       ]);
 
@@ -143,7 +146,13 @@ export function poll(options: { force?: boolean } = {}): Promise<void> {
       telemetry.set({
         items: items.status === 200 && Array.isArray(items.body) ? items.body : last.items,
         metrics: fresh ?? last.metrics,
-        health: { ok: health.status === 200, rtt: health.rtt, instance: health.body?.instance ?? '' },
+        // Some browsers/extensions block /health (ERR_BLOCKED_BY_CLIENT); a 200 from /api/metrics proves the API is live.
+        health:
+          health.status === 200
+            ? { ok: true, rtt: health.rtt, instance: health.body?.instance ?? '' }
+            : fresh
+              ? { ok: true, rtt: last.health?.ok ? last.health.rtt : metrics.rtt, instance: last.health?.instance ?? '' }
+              : { ok: false, rtt: health.rtt, instance: health.body?.instance ?? '' },
         at: fresh ? at : last.at,
         lastAttemptAt: Date.now(),
         metricsFailed: !fresh,

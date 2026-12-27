@@ -34,7 +34,7 @@
 }
 
 .table {
-  --columns: 5.5rem minmax(10rem, 1fr) 8.5rem 2.5rem 4.75rem 17rem;
+  --columns: 5.5rem minmax(10rem, 1fr) 8.5rem 2.5rem 5.75rem 17rem;
   margin-top: 1rem;
 }
 
